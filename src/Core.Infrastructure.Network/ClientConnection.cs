@@ -19,7 +19,7 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
     private readonly NetworkStream _stream;
     private readonly byte[] _receiveBuffer;
     private readonly Channel<PacketEnvelope> _receiveQueue;
-    private readonly Channel<ReadOnlyMemory<byte>> _sendQueue;
+    private readonly Channel<OutboundFrame> _sendQueue;
     private readonly IPacketSerializer _serializer;
     private readonly IPacketDispatcher _dispatcher;
     private readonly IServiceScope _connectionScope;
@@ -80,7 +80,7 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
         _logger = logger;
         _receiveBuffer = new byte[receiveBufferSize];
         _receiveQueue = Channel.CreateUnbounded<PacketEnvelope>();
-        _sendQueue = Channel.CreateUnbounded<ReadOnlyMemory<byte>>();
+        _sendQueue = Channel.CreateUnbounded<OutboundFrame>();
         _errorThreshold = errorThreshold;
     }
 
@@ -97,8 +97,19 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
 
     public void SendResponse<T>(byte opcode, T response)
     {
-        var packet = PacketFramer.CreatePacket(opcode, response, _serializer);
-        _sendQueue.Writer.TryWrite(packet);
+        var packet = PacketFramer.CreatePacket(opcode, response, _serializer, out var onWrite);
+        var frame = new OutboundFrame(packet, onWrite);
+        if (!_sendQueue.Writer.TryWrite(frame))
+            frame.Report(0, false);
+    }
+
+    private readonly record struct OutboundFrame(ReadOnlyMemory<byte> Data, Action<long, bool>? OnWrite)
+    {
+        public void Report(long sequence, bool written)
+        {
+            try { OnWrite?.Invoke(sequence, written); }
+            catch { /* Optional diagnostics cannot interrupt transport. */ }
+        }
     }
     
     public void Disconnect(string message, bool flush = false)
@@ -125,7 +136,7 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
 
             // Enqueue a zero-length sentinel. The send loop will drain all preceding
             // packets, then detect the sentinel and perform the actual teardown.
-            _sendQueue.Writer.TryWrite(ReadOnlyMemory<byte>.Empty);
+            _sendQueue.Writer.TryWrite(default);
             _sendQueue.Writer.TryComplete();
         }
         else
@@ -294,8 +305,10 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
         {
             var writesSinceFlush = 0;
 
-            await foreach (var data in _sendQueue.Reader.ReadAllAsync(cancellationToken))
+            long sequence = 0;
+            await foreach (var frame in _sendQueue.Reader.ReadAllAsync(cancellationToken))
             {
+                var data = frame.Data;
                 // A zero-length memory is the disconnect sentinel written by
                 // Disconnect(reason, flush: true). Flush any buffered data, then
                 // tear down the connection.
@@ -320,7 +333,13 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
 
                 try
                 {
-                    await _stream.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+                    var written = false;
+                    try
+                    {
+                        await _stream.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+                        written = true;
+                    }
+                    finally { frame.Report(++sequence, written); }
                     writesSinceFlush++;
 
                     // Flush when the queue is momentarily empty or after a batch limit

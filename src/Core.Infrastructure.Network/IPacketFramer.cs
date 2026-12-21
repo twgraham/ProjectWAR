@@ -35,4 +35,15 @@ public interface IPacketFramer
     /// <param name="serializer">The serializer to encode the payload.</param>
     /// <returns>The complete packet bytes ready for transmission.</returns>
     ReadOnlyMemory<byte> CreatePacket<T>(byte opcode, T payload, IPacketSerializer serializer);
+
+    /// <summary>
+    /// Optionally associate a nonblocking diagnostic callback with this exact frame.
+    /// It receives the send-loop sequence and write result; a rejected enqueue has sequence zero.
+    /// </summary>
+    ReadOnlyMemory<byte> CreatePacket<T>(byte opcode, T payload, IPacketSerializer serializer,
+        out Action<long, bool>? onWrite)
+    {
+        onWrite = null;
+        return CreatePacket(opcode, payload, serializer);
+    }
 }

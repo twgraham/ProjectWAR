@@ -42,6 +42,7 @@ public sealed class GameServerFramer : IPacketFramer
     public bool IsEncryptionEnabled => _key != null;
     
     private readonly ArrayBufferWriter<byte> _payloadWriter = new(256);
+    internal Func<byte, ReadOnlySpan<byte>, Action<long, bool>?>? ObservePayload { get; set; }
     
     public GameServerFramer(ILogger<GameServerFramer> logger)
     {
@@ -99,8 +100,19 @@ public sealed class GameServerFramer : IPacketFramer
 
     /// <inheritdoc />
     public ReadOnlyMemory<byte> CreatePacket<T>(byte opcode, T payload, IPacketSerializer serializer)
+        => CreatePacket(opcode, payload, serializer, out _);
+
+    public ReadOnlyMemory<byte> CreatePacket<T>(byte opcode, T payload, IPacketSerializer serializer,
+        out Action<long, bool>? onWrite)
     {
-        // Reuse the instance writer — safe because each connection gets its own framer
+        // Several region and RPC threads may send through one connection.
+        lock (_payloadWriter)
+            return BuildPacket(opcode, payload, serializer, out onWrite);
+    }
+
+    private ReadOnlyMemory<byte> BuildPacket<T>(byte opcode, T payload, IPacketSerializer serializer,
+        out Action<long, bool>? onWrite)
+    {
         _payloadWriter.ResetWrittenCount();
         serializer.Serialize(_payloadWriter, payload);
         var payloadSize = _payloadWriter.WrittenCount;
@@ -110,6 +122,8 @@ public sealed class GameServerFramer : IPacketFramer
         BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(0, SizePrefix), (ushort)payloadSize);
         packet[SizePrefix] = opcode;
         _payloadWriter.WrittenSpan.CopyTo(packet.AsSpan(SizePrefix + OpcodeSize));
+        try { onWrite = ObservePayload?.Invoke(opcode, _payloadWriter.WrittenSpan); }
+        catch { onWrite = null; }
         
         // Decrypt in-place (length-preserving!)
         if (IsEncryptionEnabled)
