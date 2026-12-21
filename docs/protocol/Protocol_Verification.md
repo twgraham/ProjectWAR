@@ -151,8 +151,12 @@ or causality is assumed. Keep captures private and delete them after review.
   hit (`14`), target (`5E`) and combat state (`E4/1A`) in hex. Field trials also
   retain the first two bytes of `88` (runtime OID only); a new initialization
   clears previous snapshots. Only the chosen connection's `GameServerFramer`
-  observes serialized payloads. Its callback filters before copying and travels
-  with that frame through the send queue. No inbound, chat, authentication or key records
+  observes serialized payloads. The probe copies only allowlisted plaintext,
+  keyed by the original frame buffer and range. Encryption modifies that buffer
+  in place. A connection-level write event confirms the same buffer in actual
+  write order. Success means the stream accepted the bytes; client callbacks
+  provide separate evidence of receipt. The probe clears pending entries on
+  failure, disconnect or overflow (256 pending frames). No inbound, chat, authentication or key records
   are exported. A bounded channel hands successful write observations to
   `ProtocolProbeWriter`. The JSONL sequence includes unrelated traffic gaps;
   explicit capture failures terminate recording.

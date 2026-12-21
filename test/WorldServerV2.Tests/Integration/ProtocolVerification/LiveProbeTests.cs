@@ -15,20 +15,62 @@ public sealed class LiveProbeTests
     public void Capture_RequiresAllowlistedPayloadAndSuccessfulWrite()
     {
         var probe = new ProtocolProbeObserver(new("", false));
-        probe.Capture(0x8A, [1]).ShouldBeNull();
-        probe.Capture(0x88, [0, 1, 2]).ShouldBeNull();
-        probe.Capture(0xE4, [0, 1, 27, 1]).ShouldBeNull();
+        foreach (byte opcode in new byte[] { 0x8A, 0x88, 0xE4 })
+        {
+            byte[] ignored = [0, 1, 27, 1];
+            probe.Capture(ignored, opcode, ignored);
+            probe.Written(ignored, true);
+        }
         probe.Writes.TryRead(out _).ShouldBeFalse();
         byte[] data = [0, 1, 26, 1];
-        var completed = probe.Capture(0xE4, data);
+        probe.Capture(data, 0xE4, data);
         data[3] = 0;
         probe.Writes.TryRead(out _).ShouldBeFalse();
-        completed!(4, true);
+        probe.Written(data, true);
         probe.Writes.TryRead(out var write).ShouldBeTrue();
         write!.Packet.Payload[3].ShouldBe((byte)1);
-        probe.Capture(0x46, [2])!.Invoke(5, false);
+        write.Packet.Sequence.ShouldBe(4);
+        probe.Capture(data, 0x46, [2]);
+        probe.Written(data, false);
+        probe.Written(data, true);
         probe.Writes.TryRead(out _).ShouldBeFalse();
-        probe.StopReason.ShouldNotBeNull();
+        probe.StopReason.ShouldBe("write-failed");
+    }
+
+    [Fact]
+    public void PendingOverflow_StopsCaptureAndIgnoresLateWrites()
+    {
+        var probe = new ProtocolProbeObserver(new("", false));
+        byte[] first = [1];
+        probe.Capture(first, 0x46, first);
+        for (int i = 0; i < 256; i++)
+            probe.Capture(new byte[1], 0x46, [2]);
+
+        probe.StopReason.ShouldBe("pending-overflow");
+        probe.Written(first, true);
+        probe.Writes.TryRead(out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task EncryptedWrite_ConfirmsOriginalPlaintextOnLoopback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var probe = new ProtocolProbeObserver(new("", false));
+        await using var harness = await GameServerTestHarness.StartAsync();
+        harness.Services.GetRequiredService<NetworkManager>().ClientConnected += probe.Connected;
+        await using var client = await harness.ConnectClientAsync(ct);
+        (await harness.WaitForSessionCountAsync(1)).ShouldBe(1);
+        var framer = probe.Connection!.PacketFramer.ShouldBeOfType<GameServerFramer>();
+        framer.SetEncryptionKey(Enumerable.Range(0, 256).Select(i => (byte)i).ToArray());
+        harness.SessionRegistry.ActiveSessions.Single().SendHitPlayer(new HitPlayerResponse
+        {
+            CasterOid = 0x1234, TargetOid = 0x5678, Health = 65536, PctHealth = 65
+        });
+        var wire = await client.ReadResponseAsync(ct);
+        var write = await probe.Writes.ReadAsync(ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        write.Packet.Opcode.ShouldBe((byte)Opcodes.F_HIT_PLAYER);
+        write.Packet.Payload.ShouldBe(Convert.FromHexString("123456780001000041000000"));
+        wire.Payload.SequenceEqual(write.Packet.Payload).ShouldBeFalse();
     }
 
     [Theory]

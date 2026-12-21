@@ -42,7 +42,7 @@ public sealed class GameServerFramer : IPacketFramer
     public bool IsEncryptionEnabled => _key != null;
     
     private readonly ArrayBufferWriter<byte> _payloadWriter = new(256);
-    internal Func<byte, ReadOnlySpan<byte>, Action<long, bool>?>? ObservePayload { get; set; }
+    internal Action<ReadOnlyMemory<byte>, byte, ReadOnlySpan<byte>>? ObservePayload { get; set; }
     
     public GameServerFramer(ILogger<GameServerFramer> logger)
     {
@@ -100,18 +100,13 @@ public sealed class GameServerFramer : IPacketFramer
 
     /// <inheritdoc />
     public ReadOnlyMemory<byte> CreatePacket<T>(byte opcode, T payload, IPacketSerializer serializer)
-        => CreatePacket(opcode, payload, serializer, out _);
-
-    public ReadOnlyMemory<byte> CreatePacket<T>(byte opcode, T payload, IPacketSerializer serializer,
-        out Action<long, bool>? onWrite)
     {
         // Several region and RPC threads may send through one connection.
         lock (_payloadWriter)
-            return BuildPacket(opcode, payload, serializer, out onWrite);
+            return BuildPacket(opcode, payload, serializer);
     }
 
-    private ReadOnlyMemory<byte> BuildPacket<T>(byte opcode, T payload, IPacketSerializer serializer,
-        out Action<long, bool>? onWrite)
+    private ReadOnlyMemory<byte> BuildPacket<T>(byte opcode, T payload, IPacketSerializer serializer)
     {
         _payloadWriter.ResetWrittenCount();
         serializer.Serialize(_payloadWriter, payload);
@@ -122,10 +117,10 @@ public sealed class GameServerFramer : IPacketFramer
         BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(0, SizePrefix), (ushort)payloadSize);
         packet[SizePrefix] = opcode;
         _payloadWriter.WrittenSpan.CopyTo(packet.AsSpan(SizePrefix + OpcodeSize));
-        try { onWrite = ObservePayload?.Invoke(opcode, _payloadWriter.WrittenSpan); }
-        catch { onWrite = null; }
+        try { ObservePayload?.Invoke(packet, opcode, _payloadWriter.WrittenSpan); }
+        catch { /* Diagnostics must not interrupt framing. */ }
         
-        // Decrypt in-place (length-preserving!)
+        // Encrypt in-place (length-preserving!)
         if (IsEncryptionEnabled)
             MythicRc4.Encrypt(new ReadOnlySpan<byte>(_key), packet.AsSpan()[(SizePrefix)..]);
 

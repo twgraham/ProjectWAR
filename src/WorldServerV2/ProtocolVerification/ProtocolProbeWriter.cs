@@ -71,8 +71,6 @@ internal sealed class ProtocolProbeWriter(ProtocolProbeOptions options, Protocol
         {
             network.ClientConnected -= observer.Connected;
             network.ClientDisconnected -= observer.Disconnected;
-            if (observer.Connection?.PacketFramer is GameServerFramer framer)
-                framer.ObservePayload = null;
             observer.Stop("writer-stopped");
             try { _trial.Restore(PlayingSession()); }
             catch (Exception ex) { logger.LogWarning(ex, "Could not restore local display"); }

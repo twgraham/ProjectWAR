@@ -35,14 +35,18 @@ public sealed class PlayerStatsScenarioTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Recorder_IgnoresOtherOpcodesAndOwnsCapturedBytes()
+    public void Recorder_MatchesBufferIdentityInWriteOrder()
     {
         var recorder = new ProtocolProbeObserver(new("", false));
-        byte[] bytes = [1, 2];
-        recorder.Capture(0x8A, bytes).ShouldBeNull();
-        var completed = recorder.Capture(0x46, bytes);
-        bytes[0] = 3;
-        completed!(2, true);
+        byte[] first = [1, 2], second = [3, 2];
+        recorder.Capture(first, 0x46, first);
+        recorder.Capture(second, 0x46, second);
+        first[0] = 3;
+        recorder.Written(second, true);
+        recorder.Written(first, true);
+        recorder.Writes.TryRead(out var earlier).ShouldBeTrue();
+        earlier!.Packet.Sequence.ShouldBe(1);
+        earlier.Packet.Payload.ShouldBe(new byte[] { 3, 2 });
         recorder.Writes.TryRead(out var write).ShouldBeTrue();
         write!.Packet.Sequence.ShouldBe(2);
         write.Packet.Payload.ShouldBe(new byte[] { 1, 2 });
