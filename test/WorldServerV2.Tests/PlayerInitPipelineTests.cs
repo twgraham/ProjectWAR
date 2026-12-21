@@ -317,8 +317,9 @@ public class PlayerInitPipelineTests
 
         var response = PlayerInitPipeline.BuildStatsResponse(player);
 
-        response.Level.ShouldBe((byte)25);
-        response.BolsterLevel.ShouldBe((byte)25);
+        response.BattleLevel.ShouldBe((byte)25);
+        response.BattleLevelWithRenown.ShouldBe((byte)25);
+        response.DpsHundredths.ShouldBe((ushort)500);
     }
 
     [Fact]

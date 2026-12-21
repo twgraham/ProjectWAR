@@ -232,8 +232,8 @@ public sealed class PlayerInitPipeline
         var level = player.Level;
         var response = new PlayerStatsResponse
         {
-            BolsterLevel = level,
-            Level = level,
+            BattleLevel = level,
+            BattleLevelWithRenown = level,
             TacticSlots = DerivedStatFormulas.TacticSlots(level),
             Armor = ClampUshort(stats.GetTotal(StatId.Armor)),
         };

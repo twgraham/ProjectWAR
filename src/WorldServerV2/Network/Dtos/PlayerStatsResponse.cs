@@ -20,22 +20,19 @@ public class PlayerStatsResponse
     /// <summary>Number of unlocked tactic slots (Level / 10 if Level > 10, else 0). Level 10 yields 0 slots — first slot unlocks at level 11.</summary>
     public byte TacticSlots { get; set; }
 
-    /// <summary>Unknown constant (always 0x01).</summary>
-    public byte Unknown1 { get; set; } = 0x01;
-
-    /// <summary>Unknown constant (always 0xF4).</summary>
-    public byte Unknown2 { get; set; } = 0xF4;
+    /// <summary>Displayed DPS in hundredths. Preserve the legacy 5.00 until the formula is verified.</summary>
+    public ushort DpsHundredths { get; set; } = 500;
 
     /// <summary>Total armor value.</summary>
     public ushort Armor { get; set; }
 
     // ── Stats header (2 bytes, from StsInterface.BuildStats) ────────────
 
-    /// <summary>Effective level after bolster (same as Level if no bolster).</summary>
-    public byte BolsterLevel { get; set; }
+    /// <summary>GameData.Player.battleLevel.</summary>
+    public byte BattleLevel { get; set; }
 
-    /// <summary>Actual character level.</summary>
-    public byte Level { get; set; }
+    /// <summary>GameData.Player.battleLevelWithRenown.</summary>
+    public byte BattleLevelWithRenown { get; set; }
 
     // ── 21 stat entries (63 bytes) ──────────────────────────────────────
 
