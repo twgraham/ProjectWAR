@@ -1,9 +1,8 @@
-using System.Buffers;
 using System.Net;
 using Core.GameWorld;
 using Core.GameWorld.DataStore;
-using Core.GameWorld.Entities;
 using Core.GameWorld.Spatial;
+using Core.GameWorld.Spawning;
 using Core.GameWorld.Telemetry;
 using Core.Infrastructure.Network;
 using Core.Infrastructure.Network.Serialization;
@@ -27,9 +26,16 @@ internal sealed class GameScenario : IAsyncDisposable
     private readonly BinaryPacketSerializer _codec = new(new GameServerContext());
     private readonly TaskCompletionSource<GameSession> _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _worldEnter = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private ScenarioWorld? _world;
+    private ScenarioTargets? _targets;
+
+    public ScenarioWorld World => _world ?? throw new InvalidOperationException("Call LoginAsync before interacting with the world.");
+    public ScenarioTargets Targets => _targets ?? throw new InvalidOperationException("Call LoginAsync before targeting.");
+    public ScenarioClient Client { get; }
 
     private GameScenario()
     {
+        Client = new ScenarioClient(_client, _codec);
         _host = new HostBuilder().ConfigureServices(services =>
         {
             services.AddLogging(log => log.AddConsole().SetMinimumLevel(LogLevel.Warning));
@@ -37,7 +43,7 @@ internal sealed class GameScenario : IAsyncDisposable
             services.AddSingleton<AccountMgr.AccountMgrClient>(account);
             services.AddSingleton<ICharacterService>(account);
             services.AddSingleton(new RealmInfo { RealmId = 1, Name = "TestRealm" });
-            services.AddSingleton<IGameDataStore>(FixtureAccount.CreateWorld());
+            services.AddSingleton<IGameDataStore>(ScenarioWorld.CreateData());
             services.AddSingleton<IWorldServerMetrics, WorldServerMetrics>();
             services.AddSingleton<IPacketSerializerContext, GameServerContext>();
             services.AddGameSessions();
@@ -95,34 +101,34 @@ internal sealed class GameScenario : IAsyncDisposable
 
     private async Task SelectCharacterAsync(CancellationToken ct)
     {
-        await SendAsync(Opcodes.F_ENCRYPTKEY, new EncryptKeyRequest(), ct);
-        await ExpectAsync(Opcodes.F_RECEIVE_ENCRYPTKEY, ct);
-        await SendAsync(Opcodes.F_CONNECT, new ConnectRequest
+        await Client.SendAsync(Opcodes.F_ENCRYPTKEY, new EncryptKeyRequest(), ct);
+        await Client.ExpectAsync(Opcodes.F_RECEIVE_ENCRYPTKEY, ct);
+        await Client.SendAsync(Opcodes.F_CONNECT, new ConnectRequest
         {
             Username = FixtureAccount.Username, Token = FixtureAccount.Token, ProtocolVersion = 1
         }, ct);
-        var connected = _codec.Deserialize<ConnectResponse>(await ExpectAsync(Opcodes.S_CONNECTED, ct));
-        await SendAsync(Opcodes.F_REQUEST_CHAR, new RequestCharacterRequest(), ct);
-        var roster = _codec.Deserialize<RequestCharacterResponse>(await ExpectAsync(Opcodes.F_REQUEST_CHAR_RESPONSE, ct));
+        var connected = _codec.Deserialize<ConnectResponse>(await Client.ExpectAsync(Opcodes.S_CONNECTED, ct));
+        await Client.SendAsync(Opcodes.F_REQUEST_CHAR, new RequestCharacterRequest(), ct);
+        var roster = _codec.Deserialize<RequestCharacterResponse>(await Client.ExpectAsync(Opcodes.F_REQUEST_CHAR_RESPONSE, ct));
         var slot = Array.FindIndex(roster.Characters, character => character.Name == FixtureAccount.Name);
         if (slot < 0) throw new InvalidDataException("Fixture character missing from the character list.");
-        await SendAsync(Opcodes.F_PLAYER_ENTER_FULL, new PlayerEnterRequest
+        await Client.SendAsync(Opcodes.F_PLAYER_ENTER_FULL, new PlayerEnterRequest
         {
             ServerID = connected.RealmId, CharacterName = roster.Characters[slot].Name,
             CharacterSlot = (byte)slot, Language = string.Empty
         }, ct);
-        await ExpectAsync(Opcodes.S_PID_ASSIGN, ct);
-        await SendAsync(Opcodes.F_DUMP_ARENAS_LARGE, new DumpArenasLargeRequest { CharacterSlot = (byte)slot }, ct);
-        await ExpectAsync(Opcodes.F_WORLD_ENTER, ct);
-        await SendAsync(Opcodes.F_OPEN_GAME, new OpenGameRequest(), ct);
-        await ExpectAsync(Opcodes.S_GAME_OPENED, ct);
+        await Client.ExpectAsync(Opcodes.S_PID_ASSIGN, ct);
+        await Client.SendAsync(Opcodes.F_DUMP_ARENAS_LARGE, new DumpArenasLargeRequest { CharacterSlot = (byte)slot }, ct);
+        await Client.ExpectAsync(Opcodes.F_WORLD_ENTER, ct);
+        await Client.SendAsync(Opcodes.F_OPEN_GAME, new OpenGameRequest(), ct);
+        await Client.ExpectAsync(Opcodes.S_GAME_OPENED, ct);
     }
 
     private async Task<(PlayerInittedResponse, ushort, List<byte[]>)> InitializeAsync(CancellationToken ct)
     {
-        await SendAsync(Opcodes.F_INIT_PLAYER, new InitializePlayerRequest { Unk9 = new byte[5] }, ct);
-        await ExpectAsync(Opcodes.F_MAX_VELOCITY, ct);
-        var identity = _codec.Deserialize<PlayerInittedResponse>(await ExpectAsync(Opcodes.S_PLAYER_INITTED, ct));
+        await Client.SendAsync(Opcodes.F_INIT_PLAYER, new InitializePlayerRequest { Unk9 = new byte[5] }, ct);
+        await Client.ExpectAsync(Opcodes.F_MAX_VELOCITY, ct);
+        var identity = _codec.Deserialize<PlayerInittedResponse>(await Client.ExpectAsync(Opcodes.S_PLAYER_INITTED, ct));
         var stats = new List<byte[]>();
         while (true)
         {
@@ -138,55 +144,22 @@ internal sealed class GameScenario : IAsyncDisposable
 
     private async Task<PlayerSnapshot> ActivateAsync(PlayerInittedResponse identity, CancellationToken ct)
     {
-        await SendAsync(Opcodes.F_REQUEST_WORLD_LARGE, new RequestWorldLargeRequest { Data = [] }, ct);
-        await ExpectAsync(Opcodes.F_SET_TIME, ct);
-        await ExpectAsync(Opcodes.S_WORLD_SENT, ct);
-        await SendAsync(Opcodes.F_DUMP_STATICS, new DumpStaticsRequest(), ct);
+        await Client.SendAsync(Opcodes.F_REQUEST_WORLD_LARGE, new RequestWorldLargeRequest { Data = [] }, ct);
+        await Client.ExpectAsync(Opcodes.F_SET_TIME, ct);
+        await Client.ExpectAsync(Opcodes.S_WORLD_SENT, ct);
+        await Client.SendAsync(Opcodes.F_DUMP_STATICS, new DumpStaticsRequest(), ct);
 
         // DUMP_STATICS has no response. A subsequent pong establishes handler order;
         // the region action then observes the activation on its owning tick thread.
-        await SendAsync(Opcodes.F_PING, new PingRequest(), ct);
-        await ExpectAsync(Opcodes.S_PONG, ct);
+        await Client.SendAsync(Opcodes.F_PING, new PingRequest(), ct);
+        await Client.ExpectAsync(Opcodes.S_PONG, ct);
         var region = _host.Services.GetRequiredService<RegionManager>().Get(identity.RegionId)
             ?? throw new InvalidOperationException("No region for the initialized player.");
-        var read = new ReadPlayer(identity.Oid);
-        region.EnqueueAction(read);
-        return await read.Result.Task.WaitAsync(ct);
-    }
-
-    private Task SendAsync<T>(Opcodes opcode, T request, CancellationToken ct)
-    {
-        var buffer = new ArrayBufferWriter<byte>();
-        _codec.Serialize(buffer, request);
-        return _client.SendPacketAsync((byte)opcode, buffer.WrittenMemory, ct: ct);
-    }
-
-    private async Task<byte[]> ExpectAsync(Opcodes expected, CancellationToken ct)
-    {
-        try
-        {
-            var (opcode, payload) = await _client.ReadResponseAsync(ct);
-            if ((Opcodes)opcode != expected)
-                throw new InvalidDataException($"Expected {expected}, received {(Opcodes)opcode}.");
-            return payload;
-        }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
-        {
-            throw new TimeoutException($"Timed out waiting for {expected}.", ex);
-        }
-    }
-
-    private sealed class ReadPlayer(ushort oid) : IRegionAction
-    {
-        public TaskCompletionSource<PlayerSnapshot> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public void Execute(IRegionActionContext context, long tick)
-        {
-            if (context.GetEntity(oid) is PlayerEntity player)
-                Result.SetResult(new(player.CharacterId, player.Position, player.IsActive));
-            else
-                Result.SetException(new InvalidOperationException($"No player at OID {oid}."));
-        }
+        var world = new ScenarioWorld(region, _host.Services.GetRequiredService<IEntityFactory>(), identity.Oid);
+        var player = await world.ReadPlayerAsync(ct);
+        _world = world;
+        _targets = new ScenarioTargets(Client);
+        return player;
     }
 
     public async ValueTask DisposeAsync()
@@ -197,6 +170,5 @@ internal sealed class GameScenario : IAsyncDisposable
     }
 }
 
-internal sealed record PlayerSnapshot(uint CharacterId, WorldPosition Position, bool IsActive);
 internal sealed record WorldEntry(ClientState State, uint? AccountId, PlayerInittedResponse Identity,
     ushort CompletedOid, IReadOnlyList<byte[]> Stats, PlayerSnapshot Player);

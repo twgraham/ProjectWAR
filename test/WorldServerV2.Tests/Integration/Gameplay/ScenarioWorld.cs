@@ -1,0 +1,75 @@
+using System.Collections.Frozen;
+using Core.Domain.Entities;
+using Core.GameWorld.DataStore;
+using Core.GameWorld.DataStore.Models;
+using Core.GameWorld.Entities;
+using Core.GameWorld.Spatial;
+using Core.GameWorld.Spawning;
+using Core.GameWorld.Stats;
+using WorldServerV2.Network.Dtos;
+
+namespace WorldServerV2.Tests.Integration.Gameplay;
+
+/// <summary>Scripted world setup and region-thread observations, independent of client requests.</summary>
+internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushort playerOid)
+{
+    private const uint DummyEntry = 1;
+
+    internal static GameDataStore CreateData()
+    {
+        var stats = new Dictionary<(byte, byte), CareerStatEntry[]>
+        {
+            [(1, 10)] = [new(StatId.Strength, 50), new(StatId.Wounds, 100)]
+        };
+        var zone = new ZoneInfo { ZoneId = 100, Region = 1, OffX = 5, OffY = 5, Name = "TestZone" };
+        var dummy = new CreatureProto
+        {
+            Entry = DummyEntry, Name = "Training Dummy", Model1 = 1234,
+            MinLevel = 10, MaxLevel = 10, MinScale = 50, MaxScale = 50,
+            Faction = (byte)CreatureFlags.RealmDestruction, States = [25], FigLeafData = [1, 10]
+        };
+        return TestGameData.Create(new CareerStatData(stats.ToFrozenDictionary()), AbilityData.Empty,
+            zones: [zone], creatures: [dummy]);
+    }
+
+    /// <summary>Waits for placement. Visibility is established later in the tick.</summary>
+    public async Task<ushort> SpawnTrainingDummyAsync(WorldPosition position, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (position.RegionId != region.RegionId)
+            throw new ArgumentException("Spawn must be in the player's region.", nameof(position));
+
+        var creature = factory.CreateCreature(new SpawnDescriptor
+        {
+            Entry = DummyEntry, RegionId = position.RegionId, ZoneId = position.ZoneId, Position = position
+        });
+        using var reservation = region.ReserveOid();
+        creature.AssignOid(reservation);
+        await region.AddAsync(creature, position, reservation).WaitAsync(TimeSpan.FromSeconds(5), ct);
+        return reservation.Oid;
+    }
+
+    public Task<PlayerSnapshot> ReadPlayerAsync(CancellationToken ct)
+    {
+        var read = new ReadPlayer(playerOid);
+        region.EnqueueAction(read);
+        return read.Result.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    private sealed class ReadPlayer(ushort oid) : IRegionAction
+    {
+        public TaskCompletionSource<PlayerSnapshot> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Execute(IRegionActionContext context, long tick)
+        {
+            if (context.GetEntity(oid) is PlayerEntity player)
+                Result.SetResult(new(player.CharacterId, player.Position, player.IsActive, player.CurrentTargetOid,
+                    player.Visibility.Entities.Select(entity => entity.ObjectId).ToArray()));
+            else
+                Result.SetException(new InvalidOperationException($"No player at OID {oid}."));
+        }
+    }
+}
+
+internal sealed record PlayerSnapshot(uint CharacterId, WorldPosition Position, bool IsActive,
+    ushort? TargetOid, IReadOnlyList<ushort> VisibleOids);
