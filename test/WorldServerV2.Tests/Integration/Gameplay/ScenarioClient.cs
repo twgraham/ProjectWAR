@@ -32,6 +32,28 @@ internal sealed class ScenarioClient(GameClientSimulator client, IPacketSerializ
         return client.SendPacketAsync((byte)opcode, buffer.WrittenMemory, ct: ct);
     }
 
+    internal async Task PingAsync(CancellationToken ct)
+    {
+        await SendAsync(Opcodes.F_PING, new PingRequest(), ct);
+        await ExpectAsync(Opcodes.S_PONG, ct);
+    }
+
+    internal async Task<T> ExpectAsync<T>(Opcodes expected, CancellationToken ct) =>
+        codec.Deserialize<T>(await ExpectAsync(expected, ct));
+
+    internal async Task<UseAbilityResponse> WaitForSwingAsync(CancellationToken ct)
+    {
+        // Combat state notifications can arrive between consecutive swings.
+        while (true)
+        {
+            var (opcode, payload) = await client.ReadResponseAsync(ct);
+            if (opcode == (byte)Opcodes.F_USE_ABILITY)
+                return codec.Deserialize<UseAbilityResponse>(payload);
+            if (opcode != (byte)Opcodes.F_UPDATE_STATE || payload.Length < 4 || payload[2] != 0x1A)
+                throw new InvalidDataException($"Expected an auto-attack swing, received {(Opcodes)opcode}.");
+        }
+    }
+
     internal async Task<byte[]> ExpectAsync(Opcodes expected, CancellationToken ct)
     {
         try
