@@ -9,6 +9,7 @@ client, and evidence linking a particular packet to a particular state change.
 | Layer | Status | What it proves |
 |---|---|---|
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
+| `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -184,6 +185,28 @@ logs between sessions as needed. It emits no names, character IDs, chat or login
 
 ### Run without a game or database
 
+For login through world entry:
+
+```sh
+dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~Gameplay.WorldEntryTests
+```
+
+`Integration/Gameplay/GameScenario` starts an isolated host on an ephemeral
+loopback port. Each host has one synthetic account, one level-10 character,
+one zone, and no external account service or database. The simulated peer
+uses cipher 0 and the server's DTO codec. This exercises production dispatch
+and region placement; it cannot establish original-client compatibility.
+
+`await scenario.LoginAsync(ct)` waits for both `F_PLAYER_INIT_COMPLETE` and
+the server's `WorldEnter` transition. After `S_WORLD_SENT`, it sends
+`F_DUMP_STATICS` and a ping. The pong confirms that the synchronous activation
+handler has enqueued its command. A subsequent region action reads the player
+by the OID from `S_PLAYER_INITTED`. The test checks `Playing`, activation,
+position, both OIDs and the two stats payloads. Dispose the scenario after
+each test to stop its listener and region thread.
+
+For the packet fixtures, addon and log watcher:
+
 ```sh
 dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~ProtocolVerification --logger 'console;verbosity=detailed'
 cd tools/protocol-verification
@@ -236,15 +259,13 @@ is a diagnostic observation, never an automated live verdict.
 
 1. **Investigate gameplay formulas.** Preserve the verified field widths and
    byte fixtures when changing DPS or effective-level calculations.
-2. **Check client behavior after protocol changes.** The current loopback harness
-   uses `TestPacketDispatcher` and a stub character service; it cannot log in WAR.
+2. **Check client behavior after protocol changes.** Both loopback scenarios
+   use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Repeatable fixtures.** Add a minimal world/character store and real handler
-   registration to a dedicated test host. Exercise login through world entry
-   before adding combat. Reuse the existing DI and region action boundaries.
-   Reset player state and wait for readiness between runs. No dependency on a
-   Windows VM unless Wine testing demonstrates a specific blocker.
+3. **Extend world fixtures.** Start from `GameScenario.LoginAsync`. Spawn one
+   nearby creature, verify visibility and select it before adding combat.
+   Use region actions for world changes and snapshot reads.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

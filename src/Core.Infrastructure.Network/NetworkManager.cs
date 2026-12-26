@@ -40,6 +40,9 @@ public sealed class NetworkManager : IHostedService, IDisposable
     /// </summary>
     public int ClientCount => _connections.Count;
 
+    /// <summary>Bound endpoint, including the OS-assigned port once the listener starts.</summary>
+    public IPEndPoint LocalEndpoint => (IPEndPoint)_listener.LocalEndpoint;
+
     /// <summary>
     /// Raised when a new client connects.
     /// </summary>

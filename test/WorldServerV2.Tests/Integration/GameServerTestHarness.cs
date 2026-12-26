@@ -103,12 +103,7 @@ internal sealed class GameServerTestHarness : IAsyncDisposable
         // Start the listener (IHostedService.StartAsync)
         await networkManager.StartAsync(CancellationToken.None);
 
-        // Resolve the actual listening endpoint (with the OS-assigned port).
-        // NetworkManager stores the TcpListener in a private field; use reflection to get the assigned port.
-        var listenerField = typeof(NetworkManager)
-            .GetField("_listener", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
-        var listener = (System.Net.Sockets.TcpListener)listenerField.GetValue(networkManager)!;
-        var localEndpoint = (IPEndPoint)listener.LocalEndpoint;
+        var localEndpoint = networkManager.LocalEndpoint;
 
         // Start lifecycle service (subscribes to connect/disconnect events)
         var lifecycleServices = serviceProvider.GetServices<Microsoft.Extensions.Hosting.IHostedService>();

@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Collections.Immutable;
 using Core.Domain.Entities;
 using Core.Domain.ValueObjects;
 using Core.GameWorld.Combat.Abilities;
@@ -16,7 +15,6 @@ using WorldServerV2.Network;
 using WorldServerV2.Network.Dtos;
 using Core.Session;
 using WorldServerV2.Services;
-using ItemData = Core.GameWorld.DataStore.Models.ItemData;
 
 namespace WorldServerV2.Tests;
 
@@ -83,29 +81,8 @@ public class PlayerInitPipelineTests
     private static IGameDataStore MakeStoreFromData(CareerStatData data) =>
         MakeStoreFromData(data, AbilityData.Empty);
 
-    private static IGameDataStore MakeStoreFromData(CareerStatData data, AbilityData abilityData)
-    {
-        var store = new GameDataStore();
-        store.Initialize(new GameDataStore.Snapshot(
-            new ClassData(
-                FrozenDictionary<Class, ClassInfo>.Empty,
-                FrozenDictionary<Class, List<ClassInfoItem>>.Empty),
-            new ItemData(
-                FrozenDictionary<uint, ItemDefinition>.Empty,
-                FrozenDictionary<uint, ItemSetDefinition>.Empty),
-            new CreatureData(
-                FrozenDictionary<uint, CreatureProto>.Empty,
-                FrozenDictionary<uint, CreatureSpawn>.Empty,
-                FrozenDictionary<uint, ImmutableArray<CreatureItem>>.Empty,
-                FrozenDictionary<uint, ImmutableArray<CreatureStatEntry>>.Empty),
-            new ZoneData(
-                FrozenDictionary<ushort, ZoneInfo>.Empty,
-                FrozenDictionary<uint, ZoneJump>.Empty),
-            data,
-            abilityData,
-            SpawnData.Empty));
-        return store;
-    }
+    private static IGameDataStore MakeStoreFromData(CareerStatData data, AbilityData abilityData) =>
+        TestGameData.Create(data, abilityData);
 
     private static PlayerEntity MakePlayer(
         byte careerLine = IronbreakerCareerLine,
