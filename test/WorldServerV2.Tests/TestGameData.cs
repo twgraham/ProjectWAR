@@ -12,7 +12,8 @@ namespace WorldServerV2.Tests;
 
 internal static class TestGameData
 {
-    internal static GameDataStore Create(CareerStatData data, AbilityData abilityData, params ZoneInfo[] zones)
+    internal static GameDataStore Create(CareerStatData data, AbilityData abilityData,
+        ZoneInfo[]? zones = null, CreatureProto[]? creatures = null)
     {
         var store = new GameDataStore();
         store.Initialize(new GameDataStore.Snapshot(
@@ -23,12 +24,12 @@ internal static class TestGameData
                 FrozenDictionary<uint, ItemDefinition>.Empty,
                 FrozenDictionary<uint, ItemSetDefinition>.Empty),
             new CreatureData(
-                FrozenDictionary<uint, CreatureProto>.Empty,
+                (creatures ?? []).ToFrozenDictionary(creature => creature.Entry),
                 FrozenDictionary<uint, CreatureSpawn>.Empty,
                 FrozenDictionary<uint, ImmutableArray<CreatureItem>>.Empty,
                 FrozenDictionary<uint, ImmutableArray<CreatureStatEntry>>.Empty),
             new ZoneData(
-                zones.ToFrozenDictionary(zone => zone.ZoneId),
+                (zones ?? []).ToFrozenDictionary(zone => zone.ZoneId),
                 FrozenDictionary<uint, ZoneJump>.Empty),
             data,
             abilityData,

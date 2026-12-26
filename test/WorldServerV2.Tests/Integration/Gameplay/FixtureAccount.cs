@@ -1,8 +1,4 @@
-using System.Collections.Frozen;
 using Core.Domain.Entities;
-using Core.GameWorld.DataStore;
-using Core.GameWorld.DataStore.Models;
-using Core.GameWorld.Stats;
 using Grpc.Core;
 using WorldServerV2.Data.Models;
 using WorldServerV2.Services;
@@ -27,16 +23,6 @@ internal sealed class FixtureAccount : AccountMgr.AccountMgrClient, ICharacterSe
             WorldX = 22000, WorldY = 22000, WorldZ = 1000, WorldO = 2048
         }
     };
-
-    public static GameDataStore CreateWorld()
-    {
-        var stats = new Dictionary<(byte, byte), CareerStatEntry[]>
-        {
-            [(1, 10)] = [new(StatId.Strength, 50), new(StatId.Wounds, 100)]
-        };
-        return TestGameData.Create(new CareerStatData(stats.ToFrozenDictionary()), AbilityData.Empty,
-            new ZoneInfo { ZoneId = 100, Region = 1, OffX = 5, OffY = 5, Name = "TestZone" });
-    }
 
     public override AsyncUnaryCall<CheckTokenResponse> CheckTokenAsync(CheckTokenRequest request, CallOptions options)
         => Reply(new CheckTokenResponse

@@ -10,6 +10,7 @@ client, and evidence linking a particular packet to a particular state change.
 |---|---|---|
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
+| `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, plus target selection, switching and clearing over TCP. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -185,10 +186,10 @@ logs between sessions as needed. It emits no names, character IDs, chat or login
 
 ### Run without a game or database
 
-For login through world entry:
+For login, world entry, visibility and targeting:
 
 ```sh
-dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~Gameplay.WorldEntryTests
+dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~Integration.Gameplay
 ```
 
 `Integration/Gameplay/GameScenario` starts an isolated host on an ephemeral
@@ -204,6 +205,28 @@ handler has enqueued its command. A subsequent region action reads the player
 by the OID from `S_PLAYER_INITTED`. The test checks `Playing`, activation,
 position, both OIDs and the two stats payloads. Dispose the scenario after
 each test to stop its listener and region thread.
+
+For example, after login:
+
+```csharp
+var position = entry.Player.Position;
+var oid = await scenario.World.SpawnTrainingDummyAsync(position with { X = position.X + 60 }, ct);
+var enemy = await scenario.Client.WaitForCreatureAsync(ct);
+enemy.Oid.ShouldBe(oid);
+var ack = await scenario.Targets.SelectEnemyAsync(enemy, ct);
+ack.TargetOid.ShouldBe(oid);
+(await scenario.World.ReadPlayerAsync(ct)).TargetOid.ShouldBe(oid);
+```
+
+The fixture uses the production entity factory and region placement queue.
+Placement can finish before the visibility scan. The simulated client expects
+`F_CREATE_MONSTER` followed by `F_OBJECT_STATE` and selects the OID received
+over TCP. Exchanges are sequential; unexpected opcodes fail immediately.
+The boundary test spawns the out-of-range dummy first and checks the next
+create packet and the player's visibility set. The targeting test sends
+`F_PLAYER_INFO` and compares both IDs in `F_SET_TARGET` with region snapshots.
+Clearing verifies the server's zero target ID. The original client's target
+slots, flag semantics and UI behavior remain unverified.
 
 For the packet fixtures, addon and log watcher:
 
@@ -263,13 +286,13 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Extend world fixtures.** Start from `GameScenario.LoginAsync`. Spawn one
-   nearby creature, verify visibility and select it before adding combat.
-   Use region actions for world changes and snapshot reads.
+3. **Exercise combat.** Start with a visible, selected creature. Drive an
+   auto-attack through the simulated client and compare the resulting health
+   packets with a region-thread snapshot. Keep timing and randomness explicit.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
-   Only the first method exists today. Add each gameplay object alongside its
+   `SendStatsAsync` and `SelectEnemyAsync` exist today. Add each gameplay object alongside its
    first real scenario, with explicit preconditions, cancellation, deadlines and
    failure output. Distinguish scripted server effects, simulated requests and
    actual client UI actions in reports. Confirm supported input automation before
