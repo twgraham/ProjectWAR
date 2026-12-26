@@ -29,6 +29,7 @@ namespace WorldServerV2.Network;
     typeof(EncryptKeyRequest),
     typeof(EncryptKeyResponse),
     typeof(GetItemResponse),
+    typeof(HitPlayerResponse),
     typeof(InitializePlayerRequest),
     typeof(InterfaceCommandRequest),
     typeof(MasterySkillResponse),

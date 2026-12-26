@@ -13,7 +13,7 @@ namespace Core.Infrastructure.Network;
 /// Handles I/O loops, packet framing, and dispatches packets to handlers via the generated dispatcher.
 /// Implements <see cref="IConnectionContext"/> so handlers can interact with the connection.
 /// </summary>
-internal sealed class ClientConnection : IConnectionContext, IDisposable
+internal sealed class ClientConnection : IConnectionContext, IPacketWriteSource, IDisposable
 {
     private readonly TcpClient _tcpClient;
     private readonly NetworkStream _stream;
@@ -41,6 +41,7 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
     /// Raised when the connection disconnects.
     /// </summary>
     public event Action<DisconnectReason>? Disconnected;
+    public event Action<ReadOnlyMemory<byte>, bool>? PacketWritten;
 
     /// <summary>
     /// Gets the current number of handler errors.
@@ -98,7 +99,14 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
     public void SendResponse<T>(byte opcode, T response)
     {
         var packet = PacketFramer.CreatePacket(opcode, response, _serializer);
-        _sendQueue.Writer.TryWrite(packet);
+        if (!_sendQueue.Writer.TryWrite(packet))
+            ReportWrite(packet, false);
+    }
+
+    private void ReportWrite(ReadOnlyMemory<byte> packet, bool success)
+    {
+        try { PacketWritten?.Invoke(packet, success); }
+        catch { /* Diagnostics must not interrupt transport. */ }
     }
     
     public void Disconnect(string message, bool flush = false)
@@ -320,7 +328,16 @@ internal sealed class ClientConnection : IConnectionContext, IDisposable
 
                 try
                 {
-                    await _stream.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await _stream.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        ReportWrite(data, false);
+                        throw;
+                    }
+                    ReportWrite(data, true);
                     writesSinceFlush++;
 
                     // Flush when the queue is momentarily empty or after a batch limit

@@ -10,8 +10,7 @@ namespace WorldServerV2.Network.Dtos;
 /// <code>
 /// UInt16  CasterOid      — OID of the attacker
 /// UInt16  TargetOid      — OID of the entity whose health changed
-/// UInt16  Unknown        — always 0
-/// UInt16  Health         — current HP after the hit (clamped to ushort)
+/// UInt32  Health         — current HP after the hit
 /// Byte    PctHealth      — health as percentage 0–100
 /// Byte[3] Padding        — zeroes
 /// </code>
@@ -24,11 +23,8 @@ public class HitPlayerResponse
     /// <summary>OID of the entity whose health changed.</summary>
     public ushort TargetOid { get; set; }
 
-    /// <summary>Unknown field — always 0.</summary>
-    public ushort Unknown { get; set; }
-
-    /// <summary>Current hit points after the hit (clamped to ushort range).</summary>
-    public ushort Health { get; set; }
+    /// <summary>Target's remaining hit points after the hit.</summary>
+    public uint Health { get; set; }
 
     /// <summary>Health as percentage 0–100.</summary>
     public byte PctHealth { get; set; }

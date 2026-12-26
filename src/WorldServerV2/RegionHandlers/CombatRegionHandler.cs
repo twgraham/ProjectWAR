@@ -293,7 +293,7 @@ public class CombatRegionHandler :
         {
             CasterOid = @event.Caster.ObjectId,
             TargetOid = @event.Target.ObjectId,
-            Health = (ushort)Math.Min(@event.Target.Health.Current, ushort.MaxValue),
+            Health = @event.Target.Health.Current,
             PctHealth = @event.Target.Health.Percent,
         };
 
@@ -422,7 +422,7 @@ public class CombatRegionHandler :
         {
             CasterOid = @event.Caster.ObjectId,
             TargetOid = @event.Target.ObjectId,
-            Health = (ushort)Math.Min(@event.Target.Health.Current, ushort.MaxValue),
+            Health = @event.Target.Health.Current,
             PctHealth = @event.Target.Health.Percent,
         };
 

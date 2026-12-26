@@ -12,6 +12,7 @@ using Npgsql;
 using WorldServerV2.Config;
 using WorldServerV2.Extensions;
 using WorldServerV2.Network;
+using WorldServerV2.ProtocolVerification;
 using WorldServerV2.Services;
 using WorldServerV2.Telemetry;
 
@@ -86,6 +87,19 @@ try
             s.AddCharacterData(characterPostgresConfig.ToString());
 
             s.AddWorldServerTelemetry(ctx.Configuration);
+
+            if (ctx.HostingEnvironment.IsDevelopment() &&
+                ctx.Configuration[ProtocolProbeOptions.CaptureFileKey] is { Length: > 0 } captureFile)
+            {
+                if (!Path.IsPathFullyQualified(captureFile))
+                    Console.Error.WriteLine("ProtocolProbe requires an absolute, new capture file.");
+                else
+                {
+                    s.AddSingleton(new ProtocolProbeOptions(captureFile));
+                    s.AddSingleton<ProtocolProbeObserver>();
+                    s.AddHostedService<ProtocolProbeWriter>();
+                }
+            }
 
             s.AddWorldTopology()
                 .RegisterHandlers();
