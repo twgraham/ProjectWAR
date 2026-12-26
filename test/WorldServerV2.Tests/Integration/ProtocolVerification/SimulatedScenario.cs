@@ -32,6 +32,7 @@ internal sealed class SimulatedScenario : IAsyncDisposable
         try
         {
             await client.ConnectAsync(server.Endpoint, cancellationToken);
+            await recorder.WaitForAttachmentAsync(cancellationToken);
             // A new SessionRegistry allocates ID 1 first.
             if (await server.WaitForSessionCountAsync(1) != 1 ||
                 server.SessionRegistry.FindBySessionId(1) is not { } session)

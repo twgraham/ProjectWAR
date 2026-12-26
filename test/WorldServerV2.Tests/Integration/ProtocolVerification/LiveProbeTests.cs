@@ -60,7 +60,8 @@ public sealed class LiveProbeTests
         harness.Services.GetRequiredService<NetworkManager>().ClientConnected += probe.Connected;
         await using var client = await harness.ConnectClientAsync(ct);
         (await harness.WaitForSessionCountAsync(1)).ShouldBe(1);
-        var framer = probe.Connection!.PacketFramer.ShouldBeOfType<GameServerFramer>();
+        var connection = await probe.WaitForAttachmentAsync(ct);
+        var framer = connection.PacketFramer.ShouldBeOfType<GameServerFramer>();
         framer.SetEncryptionKey(Enumerable.Range(0, 256).Select(i => (byte)i).ToArray());
         harness.SessionRegistry.ActiveSessions.Single().SendHitPlayer(new HitPlayerResponse
         {
@@ -92,6 +93,7 @@ public sealed class LiveProbeTests
                 await using (var client = await harness.ConnectClientAsync(ct))
                 {
                     (await harness.WaitForSessionCountAsync(1)).ShouldBe(1);
+                    await observer.WaitForAttachmentAsync(ct);
                     var session = harness.SessionRegistry.ActiveSessions.Single();
                     session.SendPlayerInitted(new PlayerInittedResponse { Oid = 0x1234, CharacterId = 0xDEADBEEF });
                     session.SendPlayerStats(new PlayerStatsResponse { BattleLevel = 13, BattleLevelWithRenown = 12 });

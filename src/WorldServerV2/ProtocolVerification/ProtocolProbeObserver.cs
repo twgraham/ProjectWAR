@@ -22,11 +22,13 @@ internal sealed class ProtocolProbeObserver
     private readonly Dictionary<ReadOnlyMemory<byte>, (byte Opcode, byte[] Payload, DateTimeOffset BuiltAt)> _pending = new();
     private long _sequence;
     private readonly Guid _id = Guid.NewGuid();
+    private readonly TaskCompletionSource<IConnectionContext> _attached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IConnectionContext? _connection;
     private string? _stop;
 
     internal ChannelReader<ProbeWrite> Writes => _writes.Reader;
-    internal IConnectionContext? Connection => Volatile.Read(ref _connection);
+    internal Task<IConnectionContext> WaitForAttachmentAsync(CancellationToken cancellationToken) =>
+        _attached.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
     internal string? StopReason => Volatile.Read(ref _stop);
     internal void Stop(string reason)
     {
@@ -35,6 +37,7 @@ internal sealed class ProtocolProbeObserver
             if (_stop != null) return;
             Volatile.Write(ref _stop, reason);
             _pending.Clear();
+            _attached.TrySetCanceled();
             _writes.Writer.TryComplete();
             if (_connection is IPacketWriteSource source)
                 source.PacketWritten -= Written;
@@ -60,12 +63,13 @@ internal sealed class ProtocolProbeObserver
             Volatile.Write(ref _connection, connection);
             source.PacketWritten += Written;
             framer.ObservePayload = Capture;
+            _attached.TrySetResult(connection);
         }
     }
 
     internal void Disconnected(IConnectionContext connection, DisconnectReason reason)
     {
-        if (connection == Connection) Stop("disconnected");
+        if (connection == Volatile.Read(ref _connection)) Stop("disconnected");
     }
 
     internal void Capture(ReadOnlyMemory<byte> frame, byte opcode, ReadOnlySpan<byte> payload)
