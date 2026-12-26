@@ -37,7 +37,7 @@ public sealed class PlayerStatsScenarioTests(ITestOutputHelper output)
     [Fact]
     public void Recorder_MatchesBufferIdentityInWriteOrder()
     {
-        var recorder = new ProtocolProbeObserver(new("", false));
+        var recorder = new ProtocolProbeObserver();
         byte[] first = [1, 2], second = [3, 2];
         recorder.Capture(first, 0x46, first);
         recorder.Capture(second, 0x46, second);

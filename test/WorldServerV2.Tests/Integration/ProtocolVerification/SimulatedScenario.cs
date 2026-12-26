@@ -25,7 +25,7 @@ internal sealed class SimulatedScenario : IAsyncDisposable
 
     public static async Task<SimulatedScenario> StartAsync(CancellationToken cancellationToken)
     {
-        var recorder = new ProtocolProbeObserver(new("", false));
+        var recorder = new ProtocolProbeObserver();
         var server = await GameServerTestHarness.StartAsync();
         server.Services.GetRequiredService<NetworkManager>().ClientConnected += recorder.Connected;
         var client = new GameClientSimulator();

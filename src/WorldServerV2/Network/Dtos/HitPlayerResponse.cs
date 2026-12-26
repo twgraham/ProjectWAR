@@ -23,7 +23,7 @@ public class HitPlayerResponse
     /// <summary>OID of the entity whose health changed.</summary>
     public ushort TargetOid { get; set; }
 
-    /// <summary>Current hit points after the hit, including values above 65,535.</summary>
+    /// <summary>Target's remaining hit points after the hit.</summary>
     public uint Health { get; set; }
 
     /// <summary>Health as percentage 0–100.</summary>

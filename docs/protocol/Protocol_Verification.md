@@ -10,7 +10,7 @@ client, and evidence linking a particular packet to a particular state change.
 |---|---|---|
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
-| `probe.py` and `trial.py` | Live and offline tests passed | Pair stats and health writes with fresh callbacks by controlled step. |
+| `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
 | Original client verdict | **Armor, DPS, both battle levels and HP boundary confirmed** | Display behavior only. Normal combat now sends full HP. The DPS formula is unresolved. |
 
@@ -66,15 +66,18 @@ Both used 65% at +8. The second current HP value required the high word and
 was neither clamped to 65535 nor truncated to zero. This directly exercises the
 client's local-player path. It does not establish remote-player display logic.
 The first trial split a 32-bit value across the old DTO's `Unknown` and `Health`
-words. The current trial and both combat paths now use `uint Health`.
+words. Both combat paths now use `uint Health`.
 `CombatHealthPacketTests` verifies the serialized bytes on either side of the
 boundary for both event handlers. The recorded Wine runs predate this refactor.
 In both `0x05` writes maximum HP updated before current HP; do not interpret
 an intermediate snapshot as a failed final value.
 
-## Repeat the controlled trials
+## Record normal gameplay
 
-Use a dedicated development character. The experiment is limited to the first
+The controlled experiments above are historical results. The remaining probe is
+passive: it cannot inject packets or modify the client display.
+
+Use a dedicated development character. Recording is limited to the first
 loopback TCP connection. A second local connection, disconnect, rejected send,
 write failure or recorder overflow stops the capture. Start a new server process
 and choose a new file for another session. Avoid other clients on this instance.
@@ -89,68 +92,25 @@ and choose a new file for another session. Avoid other clients on this instance.
    echo "$PROBE_DIR"
    DOTNET_ENVIRONMENT=Development \
    ProtocolProbe__CaptureFile="$PROBE_DIR/packets.jsonl" \
-   ProtocolProbe__ArmorTrial=true \
-   ProtocolProbe__FieldTrials=true \
    dotnet run --project src/WorldServerV2 --no-launch-profile
    ```
 
    If using an IDE, set the same variables on its launch configuration.
    The host adds environment-specific JSON and user secrets after the default
    environment provider. Check for conflicting `ProtocolProbe` values there.
-   Omit both trial switches for passive capture.
    Remove `ProtocolProbe__*` overrides after testing. This
    mode does not change the listener address; only loopback is eligible for capture.
-2. Launch the client as usual. Once in world, stand idle, wait for initialization
-   to settle, and keep the client open. In another terminal, set `PROBE_DIR` to
-   the printed directory and `WAR_DIR` to the game installation. Variables set
-   in the first terminal are not inherited by a separate terminal. From the repo:
-
-   ```bash
-   CAPTURE="${PROBE_DIR:?Set PROBE_DIR in this terminal}/packets.jsonl"
-   LOG="${WAR_DIR:?Set WAR_DIR in this terminal}/logs/WarTestProbe.log"
-   python3 tools/protocol-verification/trial.py "$CAPTURE" --hex
-   python3 tools/protocol-verification/trial.py "$CAPTURE" --armor "$LOG"
-   python3 tools/protocol-verification/trial.py "$CAPTURE" --fields "$LOG"
-   ```
-
-   `--armor` requests three copies of the last successfully written `0x46`.
-   A is unchanged, B flips just the low bit of armor at payload offset 5, and
-   A restores all original bytes. For armor 2 expect **2 → 3 → 2**. Only the
-   client display changes. No domain entity, equipment or database is modified.
-   The server requires `Playing` and accepts empty request markers keyed by
-   connection GUID, previous stats wire sequence and phase. It reads no command
-   contents. The CLI creates them exclusively and removes them on exit.
-   `FieldTrials` is an independent opt-in. `--fields` runs `--dps`, `--battle`,
-   `--renown`, then `--health`; each also accepts the log path individually.
-   DPS toggles 64 hundredths (XOR `0x40`). Battle trials vary one level by
-   one within 1–40. Health requires a fresh full snapshot with positive current
-   HP and maximum ≤65535 and the observed runtime OID. It sets 70000/100000,
-   exercises the hit boundary, then restores the original HP, AP and morale.
-   Use an idle test character: changes are display-only but can trigger UI effects.
-3. Each phase requires the exact expected server payload and a fresh matching
-   callback within five seconds before advancing. Full HP updates allow a single
-   intermediate current/max pair. Competing writes,
-   duplicate callbacks in a step, sequence gaps, UI reloads, missing values
-   and timeouts are inconclusive. The streams have no common packet ID.
-   A successful result does not validate gameplay formulas. Record the CLI
-   output and build hash here.
-4. If the runner is interrupted, the server attempts to restore the initial
-   display after 20 seconds from the start, provided the same session is still
-   playing. An intervening normal stats update supersedes the experiment. If
-   the process dies or the write fails, relog to resynchronize. Avoid switching
-   characters during a trial.
-
-For passive inspection, run `python3 tools/protocol-verification/trial.py "$CAPTURE" --follow "$LOG" --hex`.
-This prints recorded and future server writes plus **new** client events until
-Ctrl+C or capture stop. The screen shows file arrival order; no clock alignment
-or causality is assumed. Keep captures private and delete them after review.
+2. Start the [client log watcher](#watch-client-events) and log in normally.
+   Inspect `packets.jsonl` in the printed directory. For stats (`Opcode` 70),
+   compare the `Hex` value with the addon log using `probe.py --payload` as
+   shown below. Sequence numbers count successful server writes and are
+   independent of addon callbacks. Matching values alone cannot prove causality.
+   Keep captures private and delete them after review.
 
 ### Implementation notes
 
 - `ProtocolProbeObserver` allowlists outbound stats (`46`), health (`05`),
-  hit (`14`), target (`5E`) and combat state (`E4/1A`) in hex. Field trials also
-  retain the first two bytes of `88` (runtime OID only); a new initialization
-  clears previous snapshots. Only the chosen connection's `GameServerFramer`
+  hit (`14`), target (`5E`) and combat state (`E4/1A`) in hex. Only the chosen connection's `GameServerFramer`
   observes serialized payloads. The probe copies only allowlisted plaintext,
   keyed by the original frame buffer and range. Encryption modifies that buffer
   in place. A connection-level write event confirms the same buffer in actual
@@ -192,7 +152,7 @@ the sequence counts callbacks, not packets. The two equal levels cannot distingu
 their wire offsets. No action timestamps or paired server capture were collected.
 The later controlled trials above confirmed incremental delivery during play.
 
-### Running a live trial
+### Watch client events
 
 1. `tools/protocol-verification/WarTestProbe/` contains the two files to install
    under `<game>/Interface/AddOns/WarTestProbe/`. They are already staged in the
@@ -234,7 +194,7 @@ python3 -B -m unittest -v
 The .NET tests are in `test/WorldServerV2.Tests/Integration/ProtocolVerification`.
 The current checkout passed the WorldServerV2, networking and source generator
 suites. `LiveProbeTests` uses a simulated TCP peer; the original client is
-required for the manual trial above.
+required for the client log watcher above.
 
 The detailed test logger prints the connection, sequence, opcode, size and hex.
 Copy only the hex after `72 bytes:` into `HEX` to decode a packet:
@@ -276,7 +236,7 @@ is a diagnostic observation, never an automated live verdict.
 
 1. **Investigate gameplay formulas.** Preserve the verified field widths and
    byte fixtures when changing DPS or effective-level calculations.
-2. **Repeat the verified trials after protocol changes.** The current loopback harness
+2. **Check client behavior after protocol changes.** The current loopback harness
    uses `TestPacketDispatcher` and a stub character service; it cannot log in WAR.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.

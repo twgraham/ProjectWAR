@@ -57,6 +57,20 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(probe.main([*args, "--watch", "--timeout", "0.01"]), 2)
             self.assertEqual(probe.main([*args[:-1], PAYLOAD.replace("1234", "4321", 1)]), 1)
 
+    def test_watch_started_mid_code_unit_reads_next_callback(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "WarTestProbe.log"
+            path.write_bytes(codecs.BOM_UTF16_LE + b"\n")
+
+            def append(_):
+                with path.open("ab") as file:
+                    file.write(b"\x00" + STATS.encode("utf-16-le"))
+
+            with patch("probe.time.sleep", side_effect=append):
+                events = probe.records(probe.chunks(path, True, 1))
+                self.assertEqual(next(events), "stats|1|1234|4660|31|34")
+                events.close()
+
     def test_watch_accepts_only_newly_appended_event(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "WarTestProbe.log"

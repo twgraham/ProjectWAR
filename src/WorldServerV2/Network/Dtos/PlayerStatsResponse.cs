@@ -28,10 +28,12 @@ public class PlayerStatsResponse
 
     // ── Stats header (2 bytes, from StsInterface.BuildStats) ────────────
 
-    /// <summary>GameData.Player.battleLevel.</summary>
+    /// <summary>Effective combat level before renown adjustments.</summary>
+    /// <remarks>Payload offset +6 maps to Lua <c>GameData.Player.battleLevel</c>.</remarks>
     public byte BattleLevel { get; set; }
 
-    /// <summary>GameData.Player.battleLevelWithRenown.</summary>
+    /// <summary>Effective combat level including renown.</summary>
+    /// <remarks>Payload offset +7 maps to Lua <c>GameData.Player.battleLevelWithRenown</c>.</remarks>
     public byte BattleLevelWithRenown { get; set; }
 
     // ── 21 stat entries (63 bytes) ──────────────────────────────────────

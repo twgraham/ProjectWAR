@@ -5,12 +5,16 @@ using WorldServerV2.Network;
 
 namespace WorldServerV2.ProtocolVerification;
 
-internal sealed record ProtocolProbeOptions(string CaptureFile, bool ArmorTrial, bool FieldTrials = false);
+internal sealed record ProtocolProbeOptions(string CaptureFile)
+{
+    internal const string CaptureFileKey = "ProtocolProbe:CaptureFile";
+}
+
 internal sealed record ProbePacket(Guid Connection, long Sequence, byte Opcode, byte[] Payload, DateTimeOffset BuiltAt);
 internal sealed record ProbeWrite(ProbePacket Packet, DateTimeOffset WrittenAt);
 
 /// <summary>Observe one loopback connection. Only the selected framer gets a callback.</summary>
-internal sealed class ProtocolProbeObserver(ProtocolProbeOptions options)
+internal sealed class ProtocolProbeObserver
 {
     private const int Capacity = 256;
     private readonly Channel<ProbeWrite> _writes = Channel.CreateBounded<ProbeWrite>(Capacity);
@@ -31,6 +35,7 @@ internal sealed class ProtocolProbeObserver(ProtocolProbeOptions options)
             if (_stop != null) return;
             Volatile.Write(ref _stop, reason);
             _pending.Clear();
+            _writes.Writer.TryComplete();
             if (_connection is IPacketWriteSource source)
                 source.PacketWritten -= Written;
             if (_connection?.PacketFramer is GameServerFramer framer)
@@ -72,9 +77,6 @@ internal sealed class ProtocolProbeObserver(ProtocolProbeOptions options)
             case Opcodes.F_HIT_PLAYER:
             case Opcodes.F_SET_TARGET:
             case Opcodes.F_UPDATE_STATE when payload.Length >= 4 && payload[2] == 0x1A:
-                break;
-            case Opcodes.S_PLAYER_INITTED when options.FieldTrials && payload.Length >= 2:
-                payload = payload[..2]; // Runtime OID only; omit identity and position.
                 break;
             default:
                 return;

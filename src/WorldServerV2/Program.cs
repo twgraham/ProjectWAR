@@ -89,15 +89,13 @@ try
             s.AddWorldServerTelemetry(ctx.Configuration);
 
             if (ctx.HostingEnvironment.IsDevelopment() &&
-                ctx.Configuration["ProtocolProbe:CaptureFile"] is { Length: > 0 } captureFile)
+                ctx.Configuration[ProtocolProbeOptions.CaptureFileKey] is { Length: > 0 } captureFile)
             {
                 if (!Path.IsPathFullyQualified(captureFile))
                     Console.Error.WriteLine("ProtocolProbe requires an absolute, new capture file.");
                 else
                 {
-                    s.AddSingleton(new ProtocolProbeOptions(captureFile,
-                        ctx.Configuration.GetValue<bool>("ProtocolProbe:ArmorTrial"),
-                        ctx.Configuration.GetValue<bool>("ProtocolProbe:FieldTrials")));
+                    s.AddSingleton(new ProtocolProbeOptions(captureFile));
                     s.AddSingleton<ProtocolProbeObserver>();
                     s.AddHostedService<ProtocolProbeWriter>();
                 }
