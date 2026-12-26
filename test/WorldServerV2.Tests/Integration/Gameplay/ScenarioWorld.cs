@@ -26,6 +26,7 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
         {
             Entry = DummyEntry, Name = "Training Dummy", Model1 = 1234,
             MinLevel = 10, MaxLevel = 10, MinScale = 50, MaxScale = 50,
+            WoundsModifier = 100, // Keep post-hit HP above the 16-bit boundary.
             Faction = (byte)CreatureFlags.RealmDestruction, States = [25], FigLeafData = [1, 10]
         };
         return TestGameData.Create(new CareerStatData(stats.ToFrozenDictionary()), AbilityData.Empty,
@@ -49,27 +50,39 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
         return reservation.Oid;
     }
 
-    public Task<PlayerSnapshot> ReadPlayerAsync(CancellationToken ct)
+    public Task<PlayerSnapshot> ReadPlayerAsync(CancellationToken ct) =>
+        ReadAsync(context =>
+        {
+            var player = context.GetEntity(playerOid) as PlayerEntity
+                ?? throw new InvalidOperationException($"No player at OID {playerOid}.");
+            return new PlayerSnapshot(player.CharacterId, player.Position, player.IsActive, player.CurrentTargetOid,
+                player.AutoAttack.IsAttacking, player.AutoAttack.Target?.ObjectId,
+                player.Visibility.Entities.Select(entity => entity.ObjectId).ToArray());
+        }, ct);
+
+    public Task<uint> ReadHealthAsync(ushort oid, CancellationToken ct) =>
+        ReadAsync(context => (context.GetEntity(oid) as UnitEntity)?.Health.Current
+            ?? throw new InvalidOperationException($"No unit at OID {oid}."), ct);
+
+    private Task<T> ReadAsync<T>(Func<IRegionActionContext, T> snapshot, CancellationToken ct)
     {
-        var read = new ReadPlayer(playerOid);
+        ct.ThrowIfCancellationRequested();
+        var read = new ReadSnapshot<T>(snapshot);
         region.EnqueueAction(read);
         return read.Result.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
     }
 
-    private sealed class ReadPlayer(ushort oid) : IRegionAction
+    private sealed class ReadSnapshot<T>(Func<IRegionActionContext, T> snapshot) : IRegionAction
     {
-        public TaskCompletionSource<PlayerSnapshot> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<T> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Execute(IRegionActionContext context, long tick)
         {
-            if (context.GetEntity(oid) is PlayerEntity player)
-                Result.SetResult(new(player.CharacterId, player.Position, player.IsActive, player.CurrentTargetOid,
-                    player.Visibility.Entities.Select(entity => entity.ObjectId).ToArray()));
-            else
-                Result.SetException(new InvalidOperationException($"No player at OID {oid}."));
+            try { Result.SetResult(snapshot(context)); }
+            catch (Exception ex) { Result.SetException(ex); }
         }
     }
 }
 
 internal sealed record PlayerSnapshot(uint CharacterId, WorldPosition Position, bool IsActive,
-    ushort? TargetOid, IReadOnlyList<ushort> VisibleOids);
+    ushort? TargetOid, bool IsAttacking, ushort? AttackTargetOid, IReadOnlyList<ushort> VisibleOids);

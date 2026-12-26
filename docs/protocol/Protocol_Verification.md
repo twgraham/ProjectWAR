@@ -11,6 +11,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, plus target selection, switching and clearing over TCP. |
+| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, damage and remaining 32-bit creature HP through the production combat path. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -186,7 +187,7 @@ logs between sessions as needed. It emits no names, character IDs, chat or login
 
 ### Run without a game or database
 
-For login, world entry, visibility and targeting:
+For login, world entry, visibility, targeting and auto-attacks:
 
 ```sh
 dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~Integration.Gameplay
@@ -210,7 +211,7 @@ For example, after login:
 
 ```csharp
 var position = entry.Player.Position;
-var oid = await scenario.World.SpawnTrainingDummyAsync(position with { X = position.X + 60 }, ct);
+var oid = await scenario.World.SpawnTrainingDummyAsync(position with { Y = position.Y - 60 }, ct);
 var enemy = await scenario.Client.WaitForCreatureAsync(ct);
 enemy.Oid.ShouldBe(oid);
 var ack = await scenario.Targets.SelectEnemyAsync(enemy, ct);
@@ -227,6 +228,35 @@ create packet and the player's visibility set. The targeting test sends
 `F_PLAYER_INFO` and compares both IDs in `F_SET_TARGET` with region snapshots.
 Clearing verifies the server's zero target ID. The original client's target
 slots, flag semantics and UI behavior remain unverified.
+
+### Auto-attacks
+
+The fixture player faces decreasing Y. After the selection above, the dummy
+is in melee range and in front of the player:
+
+```csharp
+var before = await scenario.World.ReadHealthAsync(oid, ct);
+await scenario.Combat.ToggleAutoAttackAsync(ct);
+var swing = await scenario.Combat.WaitForSwingAsync(ct);
+swing.Hit.Health.ShouldBe(swing.Region.After);
+swing.Effect.DamageAmount.ShouldBe((int)swing.Region.After - (int)before);
+```
+
+`F_SWITCH_ATTACK_MODE` toggles the current state. The test measures HP before
+the request because the region dispatches both swing and damage events after
+entity updates. A test handler copies HP and damage at `AutoAttackDamageDealt`.
+For this single attacker without an offhand, each snapshot corresponds in
+order to one `F_USE_ABILITY`, `F_CAST_PLAYER_EFFECT`, `F_HIT_PLAYER` sequence.
+Only combat-state notifications (`F_UPDATE_STATE/1A`) may intervene between
+sequences. The creature's wounds modifier keeps remaining HP above 65,535.
+
+The server uses its normal attack timer and random rolls. The test checks
+each parry for zero damage and unchanged HP, then checks the first landed
+hit against the actual HP loss. Each exchange has a five-second deadline;
+the first hit must land within twelve seconds. A separate out-of-reach
+scenario checks toggling and clearing the target without racing a swing.
+
+### Packet and addon tests
 
 For the packet fixtures, addon and log watcher:
 
@@ -286,9 +316,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Exercise combat.** Start with a visible, selected creature. Drive an
-   auto-attack through the simulated client and compare the resulting health
-   packets with a region-thread snapshot. Keep timing and randomness explicit.
+3. **Extend combat coverage.** Exercise lethal damage against a low-health
+   creature. Distinguish the displayed damage amount from HP loss on overkill.
+   Verify death notifications and attack termination before testing respawn.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

@@ -1,6 +1,7 @@
 using System.Net;
 using Core.GameWorld;
 using Core.GameWorld.DataStore;
+using Core.GameWorld.Events;
 using Core.GameWorld.Spatial;
 using Core.GameWorld.Spawning;
 using Core.GameWorld.Telemetry;
@@ -28,9 +29,11 @@ internal sealed class GameScenario : IAsyncDisposable
     private readonly TaskCompletionSource _worldEnter = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ScenarioWorld? _world;
     private ScenarioTargets? _targets;
+    private ScenarioCombat? _combat;
 
     public ScenarioWorld World => _world ?? throw new InvalidOperationException("Call LoginAsync before interacting with the world.");
     public ScenarioTargets Targets => _targets ?? throw new InvalidOperationException("Call LoginAsync before targeting.");
+    public ScenarioCombat Combat => _combat ?? throw new InvalidOperationException("Call LoginAsync before attacking.");
     public ScenarioClient Client { get; }
 
     private GameScenario()
@@ -47,7 +50,9 @@ internal sealed class GameScenario : IAsyncDisposable
             services.AddSingleton<IWorldServerMetrics, WorldServerMetrics>();
             services.AddSingleton<IPacketSerializerContext, GameServerContext>();
             services.AddGameSessions();
-            services.AddWorldTopology().RegisterHandlers();
+            var topology = services.AddWorldTopology();
+            topology.RegisterHandlers();
+            topology.OnEvent<AutoAttackDamageDealt, SwingRecorder>();
             services.AddSingleton<PlayerService>();
             services.AddSingleton<WorldService>();
             services.AddSingleton<CombatService>();
@@ -151,14 +156,14 @@ internal sealed class GameScenario : IAsyncDisposable
 
         // DUMP_STATICS has no response. A subsequent pong establishes handler order;
         // the region action then observes the activation on its owning tick thread.
-        await Client.SendAsync(Opcodes.F_PING, new PingRequest(), ct);
-        await Client.ExpectAsync(Opcodes.S_PONG, ct);
+        await Client.PingAsync(ct);
         var region = _host.Services.GetRequiredService<RegionManager>().Get(identity.RegionId)
             ?? throw new InvalidOperationException("No region for the initialized player.");
         var world = new ScenarioWorld(region, _host.Services.GetRequiredService<IEntityFactory>(), identity.Oid);
         var player = await world.ReadPlayerAsync(ct);
         _world = world;
         _targets = new ScenarioTargets(Client);
+        _combat = new ScenarioCombat(Client, _host.Services.GetRequiredService<SwingRecorder>());
         return player;
     }
 
