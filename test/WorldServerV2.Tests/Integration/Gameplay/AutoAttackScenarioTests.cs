@@ -1,3 +1,4 @@
+using Core.GameWorld.Entities;
 using Shouldly;
 using WorldServerV2.Network.Dtos;
 
@@ -72,6 +73,54 @@ public sealed class AutoAttackScenarioTests
         (await scenario.Targets.SelectEnemyAsync(replacement, ct)).TargetOid.ShouldBe(replacement.Oid);
     }
 
+    [Fact]
+    public async Task Movement_MeleePausesOutOfReachAndResumesWithoutRetoggling()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var entry = await scenario.LoginAsync(ct);
+        var start = entry.Player.Position;
+        var dummy = start with { Y = start.Y - 600 };
+        var close = start with { Y = dummy.Y + 60 };
+        var oid = await scenario.World.SpawnTrainingDummyAsync(dummy, ct);
+        var enemy = await scenario.Client.WaitForCreatureAsync(ct);
+        (await scenario.Targets.SelectEnemyAsync(enemy, ct)).TargetOid.ShouldBe(oid);
+        var maximum = await scenario.World.ReadHealthAsync(oid, ct);
+
+        await scenario.Combat.ToggleAutoAttackAsync(ct);
+        await scenario.Client.PingAsync(ct);
+        var enabled = await scenario.World.ReadPlayerAsync(ct);
+        enabled.IsAttacking.ShouldBeTrue();
+        enabled.AttackTargetOid.ShouldBe(oid);
+
+        async Task<uint> ApproachAndHitAsync(uint before)
+        {
+            await scenario.Movement.SendPositionAsync(close, ct);
+            var swing = await WaitForHitAsync(scenario, entry.Identity.Oid, close, oid, (before, maximum), ct);
+            swing.Region.After.ShouldBe(before - swing.Region.Damage);
+            return swing.Region.After;
+        }
+
+        var remaining = await ApproachAndHitAsync(maximum);
+        await scenario.Movement.SendPositionAsync(start, ct);
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+        var away = await scenario.World.ReadPlayerAsync(ct);
+        away.Position.Y.ShouldBe(start.Y);
+        away.VisibleOids.ShouldContain(oid);
+
+        await scenario.World.WaitPastMeleeIntervalAsync(ct);
+        // A parry also sends a swing, so unchanged health alone cannot prove silence.
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
+        var waiting = await scenario.World.ReadPlayerAsync(ct);
+        waiting.IsAttacking.ShouldBeTrue();
+        waiting.TargetOid.ShouldBe(oid);
+        waiting.AttackTargetOid.ShouldBe(oid);
+
+        var after = await ApproachAndHitAsync(remaining);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(after);
+    }
+
     private static async Task<ObservedSwing> AttackUntilHitAsync(GameScenario scenario, CancellationToken ct,
         uint? maxHealth = null, uint respawnDelayMs = 0)
     {
@@ -83,7 +132,12 @@ public sealed class AutoAttackScenarioTests
         (await scenario.Targets.SelectEnemyAsync(enemy, ct)).TargetOid.ShouldBe(oid);
         var before = await scenario.World.ReadHealthAsync(oid, ct);
         await scenario.Combat.ToggleAutoAttackAsync(ct);
+        return await WaitForHitAsync(scenario, entry.Identity.Oid, player, oid, (before, before), ct);
+    }
 
+    private static async Task<ObservedSwing> WaitForHitAsync(GameScenario scenario, ushort caster,
+        WorldPosition position, ushort oid, (uint Current, uint Maximum) health, CancellationToken ct)
+    {
         // Let the real attack timer run through any parries. Never retry a malformed exchange.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
@@ -91,8 +145,11 @@ public sealed class AutoAttackScenarioTests
         {
             var swing = await scenario.Combat.WaitForSwingAsync(deadline.Token);
             var (animation, effect, hit, region, _) = swing;
-            region.Caster.ShouldBe(entry.Identity.Oid);
+            region.Caster.ShouldBe(caster);
+            region.CasterPosition.X.ShouldBe(position.X);
+            region.CasterPosition.Y.ShouldBe(position.Y);
             region.Target.ShouldBe(oid);
+            region.Maximum.ShouldBe(health.Maximum);
             animation.AbilityEntry.ShouldBe((ushort)0);
             animation.State.ShouldBe((byte)2);
             animation.CasterOid.ShouldBe(region.Caster);
@@ -104,14 +161,13 @@ public sealed class AutoAttackScenarioTests
             hit.TargetOid.ShouldBe(region.Target);
             hit.Health.ShouldBe(region.After);
             hit.PctHealth.ShouldBe((byte)(100 * region.After / region.Maximum));
-            before.ShouldBe(region.Maximum);
             if (region.Defended)
             {
                 swing.Death.ShouldBeNull();
                 effect.Event.ShouldBe(CombatEvent.Parry);
                 effect.DamageAmount.ShouldBe(0);
                 region.Damage.ShouldBe(0u);
-                region.After.ShouldBe(before);
+                region.After.ShouldBe(health.Current);
                 continue;
             }
 

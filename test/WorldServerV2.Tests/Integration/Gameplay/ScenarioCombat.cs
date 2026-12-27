@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Core.GameWorld.Entities;
 using Core.GameWorld.Events;
 using Core.GameWorld.Spatial;
 using WorldServerV2.Network;
@@ -46,7 +47,7 @@ internal sealed record ObservedSwing(UseAbilityResponse Animation, CastPlayerEff
     HitPlayerResponse Hit, SwingSnapshot Region, ObjectDeathResponse? Death);
 
 internal sealed record SwingSnapshot(ushort Caster, ushort Target, uint After, uint Maximum,
-    uint Damage, bool Defended, bool Critical);
+    uint Damage, bool Defended, bool Critical, WorldPosition CasterPosition);
 
 /// <summary>One region and one main-hand attacker. Copy values before another tick can change them.</summary>
 internal sealed class SwingRecorder : IRegionEventHandler<AutoAttackDamageDealt>
@@ -60,7 +61,7 @@ internal sealed class SwingRecorder : IRegionEventHandler<AutoAttackDamageDealt>
         var hp = damage.Target.Health;
         var ctx = damage.Context;
         if (!_swings.Writer.TryWrite(new(damage.Caster.ObjectId, damage.Target.ObjectId,
-                hp.Current, hp.Max, ctx.FinalDamage, ctx.WasDefended, ctx.WasCritical)))
+                hp.Current, hp.Max, ctx.FinalDamage, ctx.WasDefended, ctx.WasCritical, damage.Caster.Position)))
             _swings.Writer.TryComplete(new InvalidOperationException("Unconsumed auto-attack observations."));
     }
 }
