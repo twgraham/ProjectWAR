@@ -102,10 +102,36 @@ public sealed class AutoAttackScenarioTests
         }
 
         var remaining = await ApproachAndHitAsync(maximum);
-        await scenario.Movement.SendPositionAsync(start, ct);
+        await CheckMeleePauseAsync(scenario, start, oid, remaining, ct);
+        var after = await ApproachAndHitAsync(remaining);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(after);
+    }
+
+    [Fact]
+    public async Task Facing_TurningAwayPausesMeleeAndTurningBackResumesWithoutRetoggling()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var first = (await AttackUntilHitAsync(scenario, ct)).Region;
+        // The dummy stays 60 units toward decreasing Y. Only the heading changes.
+        var facing = first.CasterPosition;
+        facing.Heading.ShouldBe((ushort)2048);
+        await CheckMeleePauseAsync(scenario, facing with { Heading = 0 }, first.Target, first.After, ct);
+
+        await scenario.Movement.SendPositionAsync(facing, ct);
+        var resumed = await WaitForHitAsync(scenario, first.Caster, facing, first.Target,
+            (first.After, first.Maximum), ct);
+        resumed.Region.After.ShouldBe(first.After - resumed.Region.Damage);
+        (await scenario.World.ReadHealthAsync(first.Target, ct)).ShouldBe(resumed.Region.After);
+    }
+
+    private static async Task CheckMeleePauseAsync(GameScenario scenario, WorldPosition position,
+        ushort oid, uint remaining, CancellationToken ct)
+    {
+        await scenario.Movement.SendPositionAsync(position, ct);
         await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
         var away = await scenario.World.ReadPlayerAsync(ct);
-        away.Position.Y.ShouldBe(start.Y);
+        away.Position.ShouldBe(position);
         away.VisibleOids.ShouldContain(oid);
 
         await scenario.World.WaitPastMeleeIntervalAsync(ct);
@@ -113,12 +139,10 @@ public sealed class AutoAttackScenarioTests
         await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
         var waiting = await scenario.World.ReadPlayerAsync(ct);
+        waiting.Position.ShouldBe(position);
         waiting.IsAttacking.ShouldBeTrue();
         waiting.TargetOid.ShouldBe(oid);
         waiting.AttackTargetOid.ShouldBe(oid);
-
-        var after = await ApproachAndHitAsync(remaining);
-        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(after);
     }
 
     private static async Task<ObservedSwing> AttackUntilHitAsync(GameScenario scenario, CancellationToken ct,
@@ -146,8 +170,7 @@ public sealed class AutoAttackScenarioTests
             var swing = await scenario.Combat.WaitForSwingAsync(deadline.Token);
             var (animation, effect, hit, region, _) = swing;
             region.Caster.ShouldBe(caster);
-            region.CasterPosition.X.ShouldBe(position.X);
-            region.CasterPosition.Y.ShouldBe(position.Y);
+            region.CasterPosition.ShouldBe(position);
             region.Target.ShouldBe(oid);
             region.Maximum.ShouldBe(health.Maximum);
             animation.AbilityEntry.ShouldBe((ushort)0);

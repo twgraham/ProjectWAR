@@ -11,7 +11,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
-| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range during movement, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
+| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -279,13 +279,20 @@ and has no ranged weapon. The peer sends `F_PLAYER_STATE2` to approach to
 must originate at the close position, including parries. The second hit
 uses the remaining HP from the first hit as its starting value.
 
-After the region confirms the retreat, `WaitPastMeleeIntervalAsync` uses
+`Facing_TurningAwayPausesMeleeAndTurningBackResumesWithoutRetoggling`
+keeps the dummy 60 units toward decreasing Y. After landing a hit, the
+peer sends `F_PLAYER_STATE2` to turn from heading 2048 to 0 at the same
+coordinates. Turning back to 2048 resumes swings against the same target
+without another toggle. The test checks the full region position, including
+heading, for each swing and parry.
+
+After the region confirms the retreat or turn, `WaitPastMeleeIntervalAsync` uses
 the production attack interval and region clock. It waits for a tick past
 the deadline because region commands run before entity updates. A ping
 then detects any queued swing, including one that dealt zero damage.
 HP must stay unchanged while the selection and attack remain active.
-These are discrete position updates from the simulated peer; the test
-does not measure continuous movement or the exact edge of melee reach.
+These discrete updates from the simulated peer do not establish original-client
+behavior, continuous movement or the exact boundaries of melee reach and facing.
 
 `Overkill_AnnouncesDeathOnceAndStopsAttacking` caps the dummy at one HP
 before placement. The effect reports the full rolled damage, while the target
@@ -421,9 +428,10 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify melee facing.** Keep the player in reach, turn away from the
-   target for a full attack interval, then face it again. Check that swings
-   pause and resume without changing the selected target or toggling attack.
+3. **Verify switching targets during melee.** Select a second enemy after a
+   landed hit. Check that switching stops the current attack and neither
+   enemy takes damage until the next toggle. Verify that the next swing
+   targets the newly selected enemy.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
