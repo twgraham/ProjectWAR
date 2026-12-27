@@ -35,6 +35,41 @@ public sealed class VisibilityAndTargetingTests
     }
 
     [Fact]
+    public async Task Movement_LeavingAndReturningToVisibilityRemovesAndRecreatesTheSameCreature()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var start = (await scenario.LoginAsync(ct)).Player.Position;
+        var boundary = start with { X = start.X + RegionConstants.MaxVisibility };
+        var oid = await scenario.World.SpawnTrainingDummyAsync(boundary, ct);
+        var first = await scenario.Client.WaitForCreatureAsync(ct);
+        first.Oid.ShouldBe(oid);
+        (await scenario.Targets.SelectEnemyAsync(first, ct)).TargetOid.ShouldBe(oid);
+        await scenario.Targets.ClearAsync(ct);
+
+        // Move far enough to trigger a rescan in each direction.
+        var away = start with { X = start.X - RegionConstants.RangeUpdateThreshold };
+        await scenario.Movement.SendPositionAsync(away, ct);
+        (await scenario.Client.WaitForRemovalAsync(ct)).ShouldBe(oid);
+        var outside = await scenario.World.ReadPlayerAsync(ct);
+        outside.Position.ShouldBe(away);
+        outside.VisibleOids.ShouldNotContain(oid);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBeGreaterThan(0u);
+
+        await scenario.Movement.SendPositionAsync(start, ct);
+        var returned = await scenario.Client.WaitForCreatureAsync(ct);
+        returned.Oid.ShouldBe(oid);
+        returned.X.ShouldBe(first.X);
+        returned.Y.ShouldBe(first.Y);
+        returned.State.PctHealth.ShouldBe(first.State.PctHealth);
+        var inside = await scenario.World.ReadPlayerAsync(ct);
+        inside.Position.ShouldBe(start);
+        inside.VisibleOids.ShouldBe(new[] { oid });
+        (await scenario.Targets.SelectEnemyAsync(returned, ct)).TargetOid.ShouldBe(oid);
+        (await scenario.World.ReadPlayerAsync(ct)).TargetOid.ShouldBe(oid);
+    }
+
+    [Fact]
     public async Task EnemySelection_SwitchesBetweenVisibleCreaturesAndClearsOnRequest()
     {
         var ct = TestContext.Current.CancellationToken;
