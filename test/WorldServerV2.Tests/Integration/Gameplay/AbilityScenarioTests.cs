@@ -11,15 +11,15 @@ public sealed class AbilityScenarioTests
     private const byte Sequence = 7;
 
     private static async Task<(WorldEntry Entry, ushort Target, uint Health, AbilitySnapshot Before)>
-        StartBoltAsync(GameScenario scenario, CancellationToken ct)
+        StartBoltAsync(GameScenario scenario, CancellationToken ct, int distance = 600)
     {
         var entry = await scenario.LoginAsync(ct);
         var player = entry.Player.Position;
-        // Inside bolt range but outside melee reach: damage starts auto-attack.
-        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - 600 }, ct);
+        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - distance }, ct);
         var client = scenario.Client;
         var enemy = await client.WaitForCreatureAsync(ct);
         (await scenario.Targets.SelectEnemyAsync(enemy, ct)).TargetOid.ShouldBe(oid);
+        (await scenario.World.ReadPlayerAsync(ct)).IsAttacking.ShouldBeFalse();
         var hp = await scenario.World.ReadHealthAsync(oid, ct);
         var before = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
         await scenario.Abilities.CastAsync(TrainingBolt.Entry, Sequence, ct);
@@ -70,17 +70,47 @@ public sealed class AbilityScenarioTests
         var ct = TestContext.Current.CancellationToken;
         await using var scenario = await GameScenario.CreateAsync(ct);
         var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct);
-        var client = scenario.Client;
-        CheckCast(await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct), entry.Identity.Oid, oid, 2);
+        var remaining = await ExpectBoltDamageAsync(scenario.Client, entry.Identity.Oid, oid, hp, ct);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
+        var after = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
+        after.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
+        after.Casting.ShouldBeFalse();
+        after.OnCooldown.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Cast_InMeleeReachStartsAutoAttackAndReportsEachHitInOrder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var (entry, oid, hp, _) = await StartBoltAsync(scenario, ct, distance: 60);
+        var caster = entry.Identity.Oid;
+
+        var remaining = await ExpectBoltDamageAsync(scenario.Client, caster, oid, hp, ct);
+        // No attack toggle. Ability damage starts melee, potentially in this same tick.
+        var swing = await MeleeAssertions.WaitForHitAsync(scenario, caster, entry.Player.Position,
+            oid, (remaining, hp), ct);
+        swing.Region.After.ShouldBe(remaining - swing.Region.Damage);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(swing.Region.After);
+        var player = await scenario.World.ReadPlayerAsync(ct);
+        player.IsAttacking.ShouldBeTrue();
+        player.TargetOid.ShouldBe(oid);
+        player.AttackTargetOid.ShouldBe(oid);
+    }
+
+    private static async Task<uint> ExpectBoltDamageAsync(ScenarioClient client, ushort caster, ushort oid,
+        uint hp, CancellationToken ct)
+    {
+        CheckCast(await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct), caster, oid, 2);
 
         var effect = await client.ExpectAsync<CastPlayerEffectResponse>(Opcodes.F_CAST_PLAYER_EFFECT, ct);
         effect.AbilityId.ShouldBe(TrainingBolt.Entry);
-        effect.CasterId.ShouldBe(entry.Identity.Oid);
+        effect.CasterId.ShouldBe(caster);
         effect.TargetId.ShouldBe(oid);
         effect.Event.ShouldBe(CombatEvent.Hit);
         effect.DamageAmount.ShouldBe(-100);
         var hit = await client.ExpectAsync<HitPlayerResponse>(Opcodes.F_HIT_PLAYER, ct);
-        hit.CasterOid.ShouldBe(entry.Identity.Oid);
+        hit.CasterOid.ShouldBe(caster);
         hit.TargetOid.ShouldBe(oid);
         hit.Health.ShouldBe(hp - 100);
         hit.PctHealth.ShouldBe((byte)(100 * hit.Health / hp));
@@ -88,11 +118,7 @@ public sealed class AbilityScenarioTests
         cooldown.AbilityEntry.ShouldBe(TrainingBolt.Entry);
         cooldown.CooldownMs.ShouldBe((uint)TrainingBolt.Cooldown);
 
-        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(hit.Health);
-        var after = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
-        after.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
-        after.Casting.ShouldBeFalse();
-        after.OnCooldown.ShouldBeTrue();
+        return hit.Health;
     }
 
     [Fact]

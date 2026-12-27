@@ -58,7 +58,7 @@ internal sealed class SwingRecorder : IRegionEventHandler<AutoAttackDamageDealt>
 
     public void Handle(AutoAttackDamageDealt damage)
     {
-        var hp = damage.Target.Health;
+        var hp = damage.HealthAfter;
         var ctx = damage.Context;
         if (!_swings.Writer.TryWrite(new(damage.Caster.ObjectId, damage.Target.ObjectId,
                 hp.Current, hp.Max, ctx.FinalDamage, ctx.WasDefended, ctx.WasCritical, damage.Caster.Position)))

@@ -12,6 +12,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
 | `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, target switching during combat, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
+| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, AP and cooldowns, and the transition from ability damage to melee against the same enemy. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -259,7 +260,7 @@ swing.Region.After.ShouldBe(before - Math.Min(before, swing.Region.Damage));
 
 `F_SWITCH_ATTACK_MODE` toggles the current state. The test measures HP before
 the request because the region dispatches both swing and damage events after
-entity updates. A test handler copies caster position, HP and damage at `AutoAttackDamageDealt`.
+entity updates. A test handler copies caster position, post-hit HP and damage from `AutoAttackDamageDealt`.
 For this single attacker without an offhand, each snapshot corresponds in
 order to `F_USE_ABILITY`, then `F_OBJECT_DEATH` on a lethal hit, then
 `F_CAST_PLAYER_EFFECT` and `F_HIT_PLAYER`. Only combat-state notifications
@@ -352,6 +353,21 @@ cooldown timer. The fixture specifies 100 raw damage without defense or
 critical rolls. Region snapshots verify the HP change, 15 AP cost, cleared
 active cast and ability cooldown.
 
+`Cast_InMeleeReachStartsAutoAttackAndReportsEachHitInOrder` places the dummy
+60 units away. The peer checks that attacking is off after selection and
+casts Training Bolt without sending `F_SWITCH_ATTACK_MODE`. After the bolt's
+hit and cooldown packets, it checks the automatic melee sequence against
+the same target. Each parry preserves the bolt's remaining HP. The first
+landed swing reduces it by the reported damage. The final HP and attack
+target must match the region snapshot.
+
+The bolt and swing can both resolve before the region dispatches either
+damage event. `DamageDealt` and `AutoAttackDamageDealt` capture current HP,
+maximum HP and percentage at each hit. `F_HIT_PLAYER` and `F_PLAYER_HEALTH`
+use those values so the bolt packet cannot include later melee damage.
+`CombatHealthPacketTests` applies a second hit before dispatch to verify
+this independently of random rolls at the 65,535 and 65,536 HP boundary.
+
 Before any selection, `CombatService` silently ignores the request. A ping
 and region read bound that check. Clearing a selection sets OID zero and
 reaches region validation (`InvalidTarget`). A visible enemy 2,400 units
@@ -442,10 +458,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify the transition from an ability to melee.** Cast Training Bolt
-   against a target in melee reach. Without sending an attack toggle,
-   correlate ability damage and the first auto-attack with the same target
-   and check the successive HP values.
+3. **Verify lethal ability damage in melee reach.** Give the dummy less HP
+   than Training Bolt deals. Check death ordering, zero HP, cooldown and
+   attack termination. Verify no follow-up swing targets the corpse.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

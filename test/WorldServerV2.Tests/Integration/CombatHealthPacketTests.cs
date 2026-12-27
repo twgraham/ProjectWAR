@@ -27,10 +27,19 @@ public sealed class CombatHealthPacketTests
         var damage = target.Health.TakeDamage(100000 - (uint)hp);
         var handler = new CombatRegionHandler(new Resolver(target, server.SessionRegistry.ActiveSessions.Single()));
 
+        // Another hit in the same tick changes both HP and percent before dispatch.
         if (autoAttack)
-            handler.Handle(new AutoAttackDamageDealt(caster, target, new DamageContext { FinalDamage = damage }));
+        {
+            var swing = new AutoAttackDamageDealt(caster, target, new DamageContext { FinalDamage = damage });
+            target.Health.TakeDamage(10000);
+            handler.Handle(swing);
+        }
         else
-            handler.Handle(new DamageDealt(caster, target, 1, 0, damage, 0, 0, false, false, default));
+        {
+            var ability = new DamageDealt(caster, target, 1, 0, damage, 0, 0, false, false, default);
+            target.Health.TakeDamage(10000);
+            handler.Handle(ability);
+        }
 
         (await client.ReadResponseAsync(ct)).Opcode.ShouldBe((byte)Opcodes.F_CAST_PLAYER_EFFECT);
         var hit = await client.ReadResponseAsync(ct);

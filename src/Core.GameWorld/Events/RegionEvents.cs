@@ -2,6 +2,7 @@ using Core.Domain.Entities;
 using Core.GameWorld.Combat;
 using Core.GameWorld.Combat.Abilities;
 using Core.GameWorld.Combat.AutoAttack;
+using Core.GameWorld.Components;
 using Core.GameWorld.Entities;
 
 namespace Core.GameWorld.Events;
@@ -62,6 +63,12 @@ public readonly record struct AbilityProjectileFired(
 
 // ── Combat damage ────────────────────────────────────────────────────
 
+/// <summary>Health immediately after one hit. More hits can land before tick events are dispatched.</summary>
+public readonly record struct HitHealth(uint Current, uint Max, byte Percent)
+{
+    public HitHealth(HealthComponent health) : this(health.Current, health.Max, health.Percent) { }
+}
+
 /// <summary>
 /// Fired when an ability (or channel tick) deals damage to a target.
 /// <para>Handlers build and broadcast <c>F_CAST_PLAYER_EFFECT</c> (0xB3) to
@@ -78,7 +85,10 @@ public readonly record struct DamageDealt(
     uint Absorption,
     bool WasCritical,
     bool WasDefended,
-    DefenseType DefenseType) : ITickEvent;
+    DefenseType DefenseType) : ITickEvent
+{
+    public HitHealth HealthAfter { get; } = new(Target.Health);
+}
 
 // ── Entity lifecycle ─────────────────────────────────────────────────
 
@@ -107,7 +117,10 @@ public readonly record struct AutoAttackSwing(
 public readonly record struct AutoAttackDamageDealt(
     UnitEntity Caster,
     UnitEntity Target,
-    DamageContext Context) : ITickEvent;
+    DamageContext Context) : ITickEvent
+{
+    public HitHealth HealthAfter { get; } = new(Target.Health);
+}
 
 // ── Combat state ─────────────────────────────────────────────────
 
