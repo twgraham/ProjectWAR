@@ -2,6 +2,7 @@ using System.IO;
 using System.Numerics;
 using Shouldly;
 using WorldServerV2.Network.Dtos;
+using static WorldServerV2.Tests.PlayerStatePayloads;
 
 namespace WorldServerV2.Tests;
 
@@ -11,13 +12,11 @@ namespace WorldServerV2.Tests;
 /// <see cref="PlayerStateRequestExtensions.DecodePosition"/>,
 /// <see cref="PlayerStateRequestExtensions.DecodeMoveDestination"/>).
 ///
-/// A <see cref="BitWriter"/> helper (mirroring the client LSB-first encoding) is used
+/// A <see cref="PlayerStatePayloads"/> helper (mirroring the client LSB-first encoding) is used
 /// to construct payloads with known field values so decode round-trips can be verified.
 /// </summary>
 public class PlayerStateRequestTests
 {
-    private const float HeadingMaxRadians = 6.2831855f;
-
     #region Type classification
 
     [Theory]
@@ -230,9 +229,14 @@ public class PlayerStateRequestTests
 
     #endregion
 
-    #region Payload builders (mirror client LSB-first encoding)
+}
 
-    private static byte[] BuildHeartbeat(
+/// <summary>LSB-first payloads shared by decoder tests and the simulated gameplay peer.</summary>
+internal static class PlayerStatePayloads
+{
+    private const float HeadingMaxRadians = 6.2831855f;
+
+    internal static byte[] BuildHeartbeat(
         ushort pid = 100, bool altMode = false, int speed = 0, int vv = 0,
         bool hasCombatTarget = false, byte movementMode = 0, byte direction = 0,
         byte movementFlags = 0, byte heartbeat = 0, byte animation = 0,
@@ -264,7 +268,7 @@ public class PlayerStateRequestTests
         return w.ToArray();
     }
 
-    private static byte[] BuildStandardPosition(
+    internal static byte[] BuildStandardPosition(
         ushort pid = 200, bool altMode = false, int speed = 100, int vv = 0,
         bool hasCombatTarget = false, byte movementMode = 1, byte direction = 2,
         byte movementFlags = 1, byte heartbeat = 5,
@@ -300,7 +304,7 @@ public class PlayerStateRequestTests
         return w.ToArray();
     }
 
-    private static byte[] BuildMoveDestination(
+    internal static byte[] BuildMoveDestination(
         ushort pid = 300, int speed = 50, byte heartbeat = 2,
         float heading = 0f, bool inWater = false,
         int targetX = 100, int targetY = 200, int targetZ = 50, ushort targetOid = 7)
@@ -395,5 +399,4 @@ public class PlayerStateRequestTests
         }
     }
 
-    #endregion
 }

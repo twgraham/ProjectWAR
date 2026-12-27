@@ -187,7 +187,7 @@ logs between sessions as needed. It emits no names, character IDs, chat or login
 
 ### Run without a game or database
 
-For login, world entry, visibility, targeting, auto-attacks, respawns and ability casts:
+For login, world entry, visibility, targeting, auto-attacks, respawns, ability casts and movement:
 
 ```sh
 dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~Integration.Gameplay
@@ -296,7 +296,7 @@ await scenario.Abilities.CastAsync(ScenarioWorld.TrainingBolt.Entry, 7, ct);
 ```
 
 `F_DO_ABILITY` uses the current selection. The server echoes `AbilityGroup`
-as the cast sequence. The peer checks the 250 ms cast bar, `F_USE_ABILITY`
+as the cast sequence. The peer checks the 1,500 ms cast bar, `F_USE_ABILITY`
 start and completion, `F_CAST_PLAYER_EFFECT`, `F_HIT_PLAYER` and the 30 s
 cooldown timer. The fixture specifies 100 raw damage without defense or
 critical rolls. Region snapshots verify the HP change, 15 AP cost, cleared
@@ -308,6 +308,29 @@ reaches region validation (`InvalidTarget`). A visible enemy 2,400 units
 away yields `OutOfRange`. Both failures send cancellation and `F_UPDATE_STATE/1B`
 without changing AP, cast state, cooldowns or target HP. These observations
 cover the simulated peer; original-client animation and UI remain unverified.
+
+### Movement during a cast
+
+`Cast_TurningPreservesCastThenDisplacementInterruptsWithoutCost` waits for
+the cast bar and `F_USE_ABILITY` start before sending any movement. The
+longer fixture cast gives the peer time to send two position updates.
+`scenario.Movement.SendPositionAsync` converts a position in the login zone
+to zone-local coordinates and sends standard `F_PLAYER_STATE2` using the
+same LSB-first payload builder as the decoder tests.
+
+1. Turn in place to heading zero. A ping orders the movement handler before
+   the region snapshot. The heading changes while the cast and global
+   cooldown remain active.
+2. Move 12 world units along X. Check `F_USE_ABILITY` cancellation with
+   `Interrupted`, the original sequence and target, then `F_UPDATE_STATE/1B`.
+   A second ping covers the position command, which the handler queues
+   separately after the interruption check.
+3. Verify the new position and unchanged selection. The cast and global
+   cooldown have cleared, no ability cooldown or auto-attack has started,
+   and AP and target HP are unchanged.
+
+Both updates report zero speed. This isolates the server's position check;
+the test does not establish how the original client samples movement.
 
 ### Packet and addon tests
 
@@ -369,13 +392,14 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify cast interruption by movement.** Start a cast, wait for the
-   cast-start packet, then move through the production movement handler.
-   Check the cancellation reason, resource costs, cooldowns and target HP.
+3. **Verify visibility changes during movement.** Move the simulated player
+   across the visibility boundary and back. Check removal and reappearance
+   packets against the region visibility set and confirm the creature can
+   be selected again.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
-   `SendStatsAsync`, `SelectEnemyAsync` and `CastAsync` exist today. Add each gameplay object alongside its
+   `SendStatsAsync`, `SelectEnemyAsync`, `CastAsync` and `SendPositionAsync` exist today. Add each gameplay object alongside its
    first real scenario, with explicit preconditions, cancellation, deadlines and
    failure output. Distinguish scripted server effects, simulated requests and
    actual client UI actions in reports. Confirm supported input automation before

@@ -10,11 +10,9 @@ public sealed class AbilityScenarioTests
 {
     private const byte Sequence = 7;
 
-    [Fact]
-    public async Task Cast_DamagesSelectedEnemyAndConsumesApOnce()
+    private static async Task<(WorldEntry Entry, ushort Target, uint Health, AbilitySnapshot Before)>
+        StartBoltAsync(GameScenario scenario, CancellationToken ct)
     {
-        var ct = TestContext.Current.CancellationToken;
-        await using var scenario = await GameScenario.CreateAsync(ct);
         var entry = await scenario.LoginAsync(ct);
         var player = entry.Player.Position;
         // Inside bolt range but outside melee reach: damage starts auto-attack.
@@ -34,6 +32,45 @@ public sealed class AbilityScenarioTests
         var start = await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct);
         CheckCast(start, entry.Identity.Oid, oid, 1);
         start.CastTime.ShouldBe((uint)timer.Duration);
+        return (entry, oid, hp, before);
+    }
+
+    [Fact]
+    public async Task Cast_TurningPreservesCastThenDisplacementInterruptsWithoutCost()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct);
+
+        var turned = entry.Player.Position with { Heading = 0 };
+        turned.Heading.ShouldNotBe(entry.Player.Position.Heading);
+        await scenario.Movement.SendPositionAsync(turned, ct);
+        // The pong orders the handler; the region read follows its queued movement.
+        await scenario.Client.PingAsync(ct);
+        (await scenario.World.ReadPlayerAsync(ct)).Position.ShouldBe(turned);
+        (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct))
+            .ShouldBe(before with { Casting = true, OnGlobalCooldown = true });
+
+        var moved = turned with { X = turned.X + 12 };
+        await scenario.Movement.SendPositionAsync(moved, ct);
+        await ExpectCancellationAsync(scenario.Client, entry.Identity.Oid, oid, AbilityFailure.Interrupted, ct);
+        // Cancellation can be dispatched before the handler enqueues the position change.
+        await scenario.Client.PingAsync(ct);
+        var player = await scenario.World.ReadPlayerAsync(ct);
+        player.Position.ShouldBe(moved);
+        player.TargetOid.ShouldBe(oid);
+        player.IsAttacking.ShouldBeFalse();
+        (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct)).ShouldBe(before);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(hp);
+    }
+
+    [Fact]
+    public async Task Cast_DamagesSelectedEnemyAndConsumesApOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct);
+        var client = scenario.Client;
         CheckCast(await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct), entry.Identity.Oid, oid, 2);
 
         var effect = await client.ExpectAsync<CastPlayerEffectResponse>(Opcodes.F_CAST_PLAYER_EFFECT, ct);
@@ -90,15 +127,21 @@ public sealed class AbilityScenarioTests
         var hp = await scenario.World.ReadHealthAsync(oid, ct);
         var before = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
         await scenario.Abilities.CastAsync(TrainingBolt.Entry, Sequence, ct);
-        var cancelled = await scenario.Client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct);
-        CheckCast(cancelled, entry.Identity.Oid, clear ? (ushort)0 : oid, 0);
-        cancelled.FailCode.ShouldBe((ushort)reason);
-        var release = await scenario.Client.ExpectAsync<CastCompletionResponse>(Opcodes.F_UPDATE_STATE, ct);
-        release.StateOpcode.ShouldBe((byte)0x1B);
-        release.ObjectId.ShouldBe(entry.Identity.Oid);
-        release.AbilityEntry.ShouldBe(TrainingBolt.Entry);
+        await ExpectCancellationAsync(scenario.Client, entry.Identity.Oid, clear ? (ushort)0 : oid, reason, ct);
         (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct)).ShouldBe(before);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(hp);
+    }
+
+    private static async Task ExpectCancellationAsync(ScenarioClient client, ushort caster, ushort target,
+        AbilityFailure reason, CancellationToken ct)
+    {
+        var cancelled = await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct);
+        CheckCast(cancelled, caster, target, 0);
+        cancelled.FailCode.ShouldBe((ushort)reason);
+        var release = await client.ExpectAsync<CastCompletionResponse>(Opcodes.F_UPDATE_STATE, ct);
+        release.StateOpcode.ShouldBe((byte)0x1B);
+        release.ObjectId.ShouldBe(caster);
+        release.AbilityEntry.ShouldBe(TrainingBolt.Entry);
     }
 
     private static void CheckCast(UseAbilityResponse cast, ushort caster, ushort target, byte state)
