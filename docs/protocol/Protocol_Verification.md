@@ -268,6 +268,20 @@ pong bounds the check for duplicate death notifications or additional swings.
 These assertions describe server behavior; the original client's death UI
 and the meaning of the remaining death packet fields are unverified.
 
+`LethalSwing_RemovesCreatureAndRespawnsAtFullHealth` gives the same dummy a
+500 ms respawn delay. The simulated peer sees `F_REMOVE_PLAYER` after the
+lethal exchange, then `F_CREATE_MONSTER` and `F_OBJECT_STATE` at 100% HP.
+The replacement uses the prototype's health, without the initial one-HP cap.
+The observer has stopped attacking and can select it again, even if the
+region reuses the released OID.
+
+`CellSpawn_OnlyRespawnsAtConfiguredDeadline` drives region ticks directly
+with in-memory cell data. Positive delays run from the death tick. Removal
+runs on the following tick so all combat handlers see the original OID.
+Two deaths verify that the original placement and overrides survive each
+respawn. Zero-delay creatures stay dead. This is V2 server policy; the
+loopback test establishes neither original-client corpse timing nor loot UI.
+
 ### Packet and addon tests
 
 For the packet fixtures, addon and log watcher:
@@ -328,9 +342,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify creature lifecycle after death.** Trace how a persistent spawn
-   reaches `RespawnScheduler`. Cover corpse removal, delayed reappearance and
-   restored HP. Check that temporary dummies with no respawn delay stay dead.
+3. **Verify an ability cast.** Give the fixture a known single-target ability,
+   select a visible enemy and correlate the cast request, region outcome and
+   wire response. Check rejection without a valid target.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

@@ -34,7 +34,8 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
     }
 
     /// <summary>Waits for placement. Visibility is established later in the tick.</summary>
-    public async Task<ushort> SpawnTrainingDummyAsync(WorldPosition position, CancellationToken ct, uint? maxHealth = null)
+    public async Task<ushort> SpawnTrainingDummyAsync(WorldPosition position, CancellationToken ct,
+        uint? maxHealth = null, uint respawnDelayMs = 0)
     {
         ct.ThrowIfCancellationRequested();
         if (position.RegionId != region.RegionId)
@@ -42,7 +43,8 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
 
         var creature = factory.CreateCreature(new SpawnDescriptor
         {
-            Entry = DummyEntry, RegionId = position.RegionId, ZoneId = position.ZoneId, Position = position
+            Entry = DummyEntry, RegionId = position.RegionId, ZoneId = position.ZoneId, Position = position,
+            RespawnDelayMs = respawnDelayMs
         });
         // Cap the fixture's health before placement, while it is still owned by this thread.
         if (maxHealth is { } hp)

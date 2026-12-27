@@ -51,13 +51,34 @@ public sealed class AutoAttackScenarioTests
         retry.AttackTargetOid.ShouldBeNull();
     }
 
+    [Fact]
+    public async Task LethalSwing_RemovesCreatureAndRespawnsAtFullHealth()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var swing = await AttackUntilHitAsync(scenario, ct, maxHealth: 1, respawnDelayMs: 500);
+        swing.Death.ShouldNotBeNull().ObjectId.ShouldBe(swing.Region.Target);
+        (await scenario.Client.WaitForRemovalAsync(ct)).ShouldBe(swing.Region.Target);
+
+        var replacement = await scenario.Client.WaitForCreatureAsync(ct);
+        replacement.State.PctHealth.ShouldBe((byte)100);
+        // The initial one-HP cap is fixture setup, not part of the descriptor.
+        (await scenario.World.ReadHealthAsync(replacement.Oid, ct)).ShouldBeGreaterThan((uint)ushort.MaxValue);
+        var player = await scenario.World.ReadPlayerAsync(ct);
+        player.VisibleOids.ShouldContain(replacement.Oid);
+        player.TargetOid.ShouldBeNull();
+        player.IsAttacking.ShouldBeFalse();
+        player.AttackTargetOid.ShouldBeNull();
+        (await scenario.Targets.SelectEnemyAsync(replacement, ct)).TargetOid.ShouldBe(replacement.Oid);
+    }
+
     private static async Task<ObservedSwing> AttackUntilHitAsync(GameScenario scenario, CancellationToken ct,
-        uint? maxHealth = null)
+        uint? maxHealth = null, uint respawnDelayMs = 0)
     {
         var entry = await scenario.LoginAsync(ct);
         var player = entry.Player.Position;
         // Heading 2048 faces decreasing Y. The unarmed fixture has no offhand or ranged weapon.
-        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - 60 }, ct, maxHealth);
+        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - 60 }, ct, maxHealth, respawnDelayMs);
         var enemy = await scenario.Client.WaitForCreatureAsync(ct);
         (await scenario.Targets.SelectEnemyAsync(enemy, ct)).TargetOid.ShouldBe(oid);
         var before = await scenario.World.ReadHealthAsync(oid, ct);

@@ -43,7 +43,7 @@ public sealed class RespawnScheduler
     /// (temporary spawns are never re-queued).
     /// </summary>
     /// <param name="descriptor">The descriptor to re-use for the new spawn.</param>
-    /// <param name="nowMs"><see cref="Environment.TickCount64"/> at time of death.</param>
+    /// <param name="nowMs">Region tick timestamp at time of death.</param>
     public void Schedule(SpawnDescriptor descriptor, long nowMs)
     {
         if (descriptor.RespawnDelayMs == 0)

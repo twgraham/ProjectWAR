@@ -90,13 +90,15 @@ Cell.Load(factory, spawnData)                          ← region thread, synchr
 
 Creature takes lethal damage
     ↓
-Combat service calls region.RespawnScheduler.Schedule(descriptor, zoneId, nowMs)
-Entity removed, OID returned to pool
-  (descriptor.RespawnDelayMs == 0 → no re-queue; temporary spawn is gone)
+Region dispatches EntityDied. For a positive delay:
+    Queue removal for next tick and call RespawnScheduler.Schedule(descriptor, tickMs)
+    Finish dispatching damage events while the old OID is valid
+    On removal, notify observers and return the OID to the pool
+  (descriptor.RespawnDelayMs == 0 → no automatic removal or respawn)
 
 RespawnScheduler.DrainDue(currentTick)                 ← first step of every region tick
     foreach due entry:
-        factory.CreateCreature(entry.Descriptor, oid) → region.Place(entity)
+        factory.CreateCreature(entry.Descriptor) → region.EnqueueAdd(entity, entry.Descriptor.Position)
 
 Scripted/programmatic spawn (PQ wave, boss phase, quest trigger)
     ↓
@@ -135,7 +137,7 @@ CreateMonsterResponse.From(creature, proto)             or CreateStaticResponse.
 | DB spawn → entity | `new Creature(spawn)` inline in `RegionMgr` | `SpawnDataProvider` wraps DB record in `SpawnDescriptor`; `IEntityFactory.CreateCreature(descriptor)` — DI, testable |
 | Programmatic spawn → entity | Ad-hoc `new Creature(...)` in scripts | `SpawnDescriptor` constructed directly; same factory path |
 | OID assignment during load | Linear scan of 65 K array | Direct `Stack<ushort>` pop on region thread — O(1) |
-| Respawn | `EvtInterface.AddEvent(Respawn, delay)` on the entity | `RespawnScheduler.Schedule(descriptor, zoneId, delay)` on the region |
+| Respawn | `EvtInterface.AddEvent(Respawn, delay)` on the entity | `RespawnScheduler.Schedule(descriptor, tickMs)` on the region |
 | Create packet | Virtual `SendMeTo(Player)` override per subclass | Static `CreateMonsterResponse.From(entity, proto)` / `CreateStaticResponse.From(entity, proto)` on opcode-named DTOs; source-generated binary serializer encodes it |
 | Thread safety of cell entity list | No synchronisation (`List<Object>`) | Cell entity list is only written on region thread — consistent with all other region state mutations |
 | Cross-thread programmatic spawn | Ad hoc / unsafe | `Region.EnqueueSpawn(SpawnDescriptor, zoneId)` enqueues a `SpawnEntity` command via the existing `Channel<RegionCommand>` |
@@ -203,7 +205,7 @@ public sealed record SpawnDescriptor
 
     /// <summary>
     /// Milliseconds before this creature respawns after death.
-    /// 0 = no respawn (temporary spawn — removed permanently on death).
+    /// 0 = no respawn (temporary spawn — caller controls removal).
     /// </summary>
     public int RespawnDelayMs { get; init; }
 
@@ -355,40 +357,15 @@ The respawn scheduler stores `SpawnDescriptor` directly — it works for both
 DB-sourced and programmatically created spawns. Descriptors with `RespawnDelayMs == 0`
 are never re-queued.
 
-```csharp
-public sealed class RespawnScheduler
-{
-    // PriorityQueue orders by due-tick ascending — earliest first.
-    private readonly PriorityQueue<RespawnEntry, long> _queue = new();
-
-    // Called by combat/death handling on the region thread.
-    public void Schedule(SpawnDescriptor descriptor, ushort zoneId, long nowMs)
-    {
-        if (descriptor.RespawnDelayMs <= 0) return; // temporary spawn — no respawn
-        _queue.Enqueue(
-            new RespawnEntry(descriptor, zoneId),
-            nowMs + descriptor.RespawnDelayMs);
-    }
-
-    // Called at the start of every region tick, before entity updates.
-    public void DrainDue(long nowMs, IEntityFactory factory, Region region)
-    {
-        while (_queue.TryPeek(out _, out long dueAt) && dueAt <= nowMs)
-        {
-            var (entry, _) = _queue.Dequeue();
-            var oid    = region.AllocateOid();
-            var entity = factory.CreateCreature(entry.Descriptor, oid);
-            region.Place(entity, entry.ZoneId);
-        }
-    }
-}
-
-public sealed record RespawnEntry(SpawnDescriptor Descriptor, ushort ZoneId);
-```
+`EntityFactory` retains the original descriptor on each respawning creature.
+The deadline is the death tick plus `RespawnDelayMs`. `DrainDue` queues
+placement behind the previous tick's removal, even when both happen in
+the same tick. The new creature starts at its original position with fresh
+health. The OID pool can reuse the old ID, so removal clears matching
+selections and attacks among visible units before releasing it.
 
 Key properties:
-- Only the region thread writes to the scheduler (death callback runs on region
-  thread; cross-thread death would enqueue a `CreatureDied` command first).
+- Only the region thread writes to the scheduler during tick event dispatch.
 - `PriorityQueue<,>` gives O(log n) enqueue / dequeue.
 - No respawn for `GameObjectEntity` — keep door restoration is driven by the
   RvR/Campaign system (System 9), not the spawn scheduler.
