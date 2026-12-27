@@ -20,7 +20,8 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
     {
         Entry = 9900, Name = "Training Bolt", CareerLine = 1, MasteryTree = 0, MinimumRank = 1,
         AbilityType = AbilityType.Verbal, Origin = AbilityOrigin.Standard, EffectId = 123,
-        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 250, ApCost = 15, Cooldown = 30_000,
+        // Leave time for the peer to turn and move after observing the cast-start packet.
+        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 1500, ApCost = 15, Cooldown = 30_000,
         Commands =
         [
             new AbilityCommandDefinition

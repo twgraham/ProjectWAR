@@ -31,12 +31,14 @@ internal sealed class GameScenario : IAsyncDisposable
     private ScenarioTargets? _targets;
     private ScenarioCombat? _combat;
     private ScenarioAbilities? _abilities;
+    private ScenarioMovement? _movement;
 
     public ScenarioWorld World => _world ?? throw new InvalidOperationException("Call LoginAsync before interacting with the world.");
     public ScenarioTargets Targets => _targets ?? throw new InvalidOperationException("Call LoginAsync before targeting.");
     public ScenarioCombat Combat => _combat ?? throw new InvalidOperationException("Call LoginAsync before attacking.");
     public ScenarioClient Client { get; }
     public ScenarioAbilities Abilities => _abilities ?? throw new InvalidOperationException("Call LoginAsync before casting.");
+    public ScenarioMovement Movement => _movement ?? throw new InvalidOperationException("Call LoginAsync before moving.");
 
     private GameScenario()
     {
@@ -167,6 +169,8 @@ internal sealed class GameScenario : IAsyncDisposable
         _targets = new ScenarioTargets(Client);
         _combat = new ScenarioCombat(Client, _host.Services.GetRequiredService<SwingRecorder>());
         _abilities = new ScenarioAbilities(Client);
+        var zone = _host.Services.GetRequiredService<IGameDataStore>().Zones.Infos[player.Position.ZoneId];
+        _movement = new ScenarioMovement(Client, identity.Oid, zone);
         return player;
     }
 
