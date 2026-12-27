@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
 using Core.Domain.Entities;
+using Core.GameWorld.Combat;
+using Core.GameWorld.Combat.Abilities;
 using Core.GameWorld.DataStore;
 using Core.GameWorld.DataStore.Models;
 using Core.GameWorld.Entities;
@@ -14,6 +16,24 @@ namespace WorldServerV2.Tests.Integration.Gameplay;
 internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushort playerOid)
 {
     private const uint DummyEntry = 1;
+    internal static readonly AbilityDefinition TrainingBolt = new()
+    {
+        Entry = 9900, Name = "Training Bolt", CareerLine = 1, MasteryTree = 0, MinimumRank = 1,
+        AbilityType = AbilityType.Verbal, Origin = AbilityOrigin.Standard, EffectId = 123,
+        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 250, ApCost = 15, Cooldown = 30_000,
+        Commands =
+        [
+            new AbilityCommandDefinition
+            {
+                EffectType = AbilityEffectType.DealDamage, TargetType = CommandTargetType.Enemy,
+                Damage = new DamageDefinition
+                {
+                    MinDamage = 100, MaxDamage = 100, DamageType = DamageType.RawDamage,
+                    DamageVariance = 0, NoCrits = true, Undefendable = true
+                }
+            }
+        ]
+    };
 
     internal static GameDataStore CreateData()
     {
@@ -29,7 +49,11 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
             WoundsModifier = 100, // Keep post-hit HP above the 16-bit boundary.
             Faction = (byte)CreatureFlags.RealmDestruction, States = [25], FigLeafData = [1, 10]
         };
-        return TestGameData.Create(new CareerStatData(stats.ToFrozenDictionary()), AbilityData.Empty,
+        var abilities = new AbilityData(
+            new[] { TrainingBolt }.ToFrozenDictionary(a => a.Entry),
+            new Dictionary<byte, AbilityDefinition[]> { [1] = [TrainingBolt] }.ToFrozenDictionary(),
+            FrozenDictionary<byte, AbilityDefinition[]>.Empty);
+        return TestGameData.Create(new CareerStatData(stats.ToFrozenDictionary()), abilities,
             zones: [zone], creatures: [dummy]);
     }
 
@@ -56,7 +80,7 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
     }
 
     public Task<PlayerSnapshot> ReadPlayerAsync(CancellationToken ct) =>
-        ReadAsync(context =>
+        ReadAsync((context, _) =>
         {
             var player = context.GetEntity(playerOid) as PlayerEntity
                 ?? throw new InvalidOperationException($"No player at OID {playerOid}.");
@@ -66,10 +90,20 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
         }, ct);
 
     public Task<uint> ReadHealthAsync(ushort oid, CancellationToken ct) =>
-        ReadAsync(context => (context.GetEntity(oid) as UnitEntity)?.Health.Current
+        ReadAsync((context, _) => (context.GetEntity(oid) as UnitEntity)?.Health.Current
             ?? throw new InvalidOperationException($"No unit at OID {oid}."), ct);
 
-    private Task<T> ReadAsync<T>(Func<IRegionActionContext, T> snapshot, CancellationToken ct)
+    public Task<AbilitySnapshot> ReadAbilityAsync(ushort entry, CancellationToken ct) =>
+        ReadAsync((context, tick) =>
+        {
+            var player = context.GetEntity(playerOid) as PlayerEntity
+                ?? throw new InvalidOperationException($"No player at OID {playerOid}.");
+            var abilities = player.Abilities;
+            return new AbilitySnapshot(player.ActionPoints, abilities.HasActiveCast,
+                abilities.IsOnCooldown(entry, tick), abilities.IsOnGlobalCooldown(tick));
+        }, ct);
+
+    private Task<T> ReadAsync<T>(Func<IRegionActionContext, long, T> snapshot, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var read = new ReadSnapshot<T>(snapshot);
@@ -77,17 +111,19 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
         return read.Result.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
     }
 
-    private sealed class ReadSnapshot<T>(Func<IRegionActionContext, T> snapshot) : IRegionAction
+    private sealed class ReadSnapshot<T>(Func<IRegionActionContext, long, T> snapshot) : IRegionAction
     {
         public TaskCompletionSource<T> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Execute(IRegionActionContext context, long tick)
         {
-            try { Result.SetResult(snapshot(context)); }
+            try { Result.SetResult(snapshot(context, tick)); }
             catch (Exception ex) { Result.SetException(ex); }
         }
     }
 }
+
+internal sealed record AbilitySnapshot(int ActionPoints, bool Casting, bool OnCooldown, bool OnGlobalCooldown);
 
 internal sealed record PlayerSnapshot(uint CharacterId, WorldPosition Position, bool IsActive,
     ushort? TargetOid, bool IsAttacking, ushort? AttackTargetOid, IReadOnlyList<ushort> VisibleOids);

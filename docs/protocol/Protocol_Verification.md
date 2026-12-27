@@ -187,7 +187,7 @@ logs between sessions as needed. It emits no names, character IDs, chat or login
 
 ### Run without a game or database
 
-For login, world entry, visibility, targeting and auto-attacks:
+For login, world entry, visibility, targeting, auto-attacks, respawns and ability casts:
 
 ```sh
 dotnet test test/WorldServerV2.Tests --filter FullyQualifiedName~Integration.Gameplay
@@ -282,6 +282,33 @@ Two deaths verify that the original placement and overrides survive each
 respawn. Zero-delay creatures stay dead. This is V2 server policy; the
 loopback test establishes neither original-client corpse timing nor loot UI.
 
+### Single-target ability casts
+
+`AbilityScenarioTests` uses a synthetic career ability, Training Bolt. After
+login, place a dummy 600 world units away (inside the spell's 100-foot range
+and outside melee reach). Ability damage starts auto-attack, so this distance
+keeps a melee swing from changing the HP measurement.
+
+```csharp
+var enemy = await scenario.Client.WaitForCreatureAsync(ct);
+await scenario.Targets.SelectEnemyAsync(enemy, ct);
+await scenario.Abilities.CastAsync(ScenarioWorld.TrainingBolt.Entry, 7, ct);
+```
+
+`F_DO_ABILITY` uses the current selection. The server echoes `AbilityGroup`
+as the cast sequence. The peer checks the 250 ms cast bar, `F_USE_ABILITY`
+start and completion, `F_CAST_PLAYER_EFFECT`, `F_HIT_PLAYER` and the 30 s
+cooldown timer. The fixture specifies 100 raw damage without defense or
+critical rolls. Region snapshots verify the HP change, 15 AP cost, cleared
+active cast and ability cooldown.
+
+Before any selection, `CombatService` silently ignores the request. A ping
+and region read bound that check. Clearing a selection sets OID zero and
+reaches region validation (`InvalidTarget`). A visible enemy 2,400 units
+away yields `OutOfRange`. Both failures send cancellation and `F_UPDATE_STATE/1B`
+without changing AP, cast state, cooldowns or target HP. These observations
+cover the simulated peer; original-client animation and UI remain unverified.
+
 ### Packet and addon tests
 
 For the packet fixtures, addon and log watcher:
@@ -342,13 +369,13 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify an ability cast.** Give the fixture a known single-target ability,
-   select a visible enemy and correlate the cast request, region outcome and
-   wire response. Check rejection without a valid target.
+3. **Verify cast interruption by movement.** Start a cast, wait for the
+   cast-start packet, then move through the production movement handler.
+   Check the cancellation reason, resource costs, cooldowns and target HP.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
-   `SendStatsAsync` and `SelectEnemyAsync` exist today. Add each gameplay object alongside its
+   `SendStatsAsync`, `SelectEnemyAsync` and `CastAsync` exist today. Add each gameplay object alongside its
    first real scenario, with explicit preconditions, cancellation, deadlines and
    failure output. Distinguish scripted server effects, simulated requests and
    actual client UI actions in reports. Confirm supported input automation before

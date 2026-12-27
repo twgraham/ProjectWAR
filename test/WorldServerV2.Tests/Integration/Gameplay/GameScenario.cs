@@ -30,11 +30,13 @@ internal sealed class GameScenario : IAsyncDisposable
     private ScenarioWorld? _world;
     private ScenarioTargets? _targets;
     private ScenarioCombat? _combat;
+    private ScenarioAbilities? _abilities;
 
     public ScenarioWorld World => _world ?? throw new InvalidOperationException("Call LoginAsync before interacting with the world.");
     public ScenarioTargets Targets => _targets ?? throw new InvalidOperationException("Call LoginAsync before targeting.");
     public ScenarioCombat Combat => _combat ?? throw new InvalidOperationException("Call LoginAsync before attacking.");
     public ScenarioClient Client { get; }
+    public ScenarioAbilities Abilities => _abilities ?? throw new InvalidOperationException("Call LoginAsync before casting.");
 
     private GameScenario()
     {
@@ -164,6 +166,7 @@ internal sealed class GameScenario : IAsyncDisposable
         _world = world;
         _targets = new ScenarioTargets(Client);
         _combat = new ScenarioCombat(Client, _host.Services.GetRequiredService<SwingRecorder>());
+        _abilities = new ScenarioAbilities(Client);
         return player;
     }
 
