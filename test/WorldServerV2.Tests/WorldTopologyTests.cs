@@ -55,6 +55,7 @@ public class WorldTopologyTests
             switch (@event)
             {
                 case EntityBecameVisible v: handler.Handle(v); break;
+                case EntityLeftVisibility left: handler.Handle(left); break;
                 case EntityStateChanged s: handler.Handle(s); break;
             }
         }
@@ -851,6 +852,34 @@ public class WorldTopologyTests
 
         player.Visibility.Contains(creature).ShouldBeFalse();
         creature.Visibility.Contains(player).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Moving_players_leaving_range_notify_each_other_once()
+    {
+        var resolver = new RecordingSessionResolver();
+        using var region = new Region(1, MakeDispatcher(resolver), StubFactory, MakeTestDataStore(), Logger, Metrics);
+        var first = MakePlayer();
+        var second = new PlayerEntity(0, new Character { CharacterId = 2, Name = "Other" }, 1000);
+        var (sessionA, packetsA) = CreateSession(1);
+        var (sessionB, packetsB) = CreateSession(2);
+        resolver.Register(first, sessionA);
+        resolver.Register(second, sessionB);
+        region.EnqueueAdd(first, CenterPos());
+        region.EnqueueAdd(second, CenterPos(200));
+        region.EnqueueActivate(first);
+        region.EnqueueActivate(second);
+        region.Tick(0);
+        first.Visibility.Contains(second).ShouldBeTrue();
+
+        // Both players rescan in the same tick. Only the first scan should break the pair.
+        region.EnqueueMove(first, CenterPos(-2500));
+        region.EnqueueMove(second, CenterPos(2500));
+        region.Tick(100);
+        first.Visibility.Contains(second).ShouldBeFalse();
+        second.Visibility.Contains(first).ShouldBeFalse();
+        packetsA.FindPackets<RemovePlayerResponse>().Single().Oid.ShouldBe(second.ObjectId);
+        packetsB.FindPackets<RemovePlayerResponse>().Single().Oid.ShouldBe(first.ObjectId);
     }
 
     [Fact]

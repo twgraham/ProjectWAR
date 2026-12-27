@@ -463,12 +463,6 @@ public sealed class Region : IDisposable
         if (oid == 0)
             return;
 
-        // Notify players that this entity is leaving their visibility before we
-        // tear down the sets. Two directions:
-        //  1. Tell every player who can see this entity that it disappeared.
-        //  2. If the removed entity is a player, tell it about all departing entities
-        //     (usually a no-op because the player is disconnected, but keeps symmetry
-        //     for voluntary leave-world such as logout or region transfer).
         foreach (var other in entity.Visibility.Entities)
         {
             if (entity is CreatureEntity && other is UnitEntity unit)
@@ -480,12 +474,7 @@ public sealed class Region : IDisposable
                     unit.AutoAttack.StopAttack();
             }
 
-            if (other is PlayerEntity observer && observer.IsActive)
-                _dispatcher.Dispatch(new EntityLeftVisibility(observer, entity));
-
-            if (entity is PlayerEntity player && player.IsActive && other.ObjectId != 0)
-                _dispatcher.Dispatch(new EntityLeftVisibility(player, other));
-
+            NotifyVisibilityLost(entity, other);
             other.Visibility.Remove(entity);
         }
         entity.Visibility.Clear();
@@ -685,7 +674,7 @@ public sealed class Region : IDisposable
     /// <summary>
     /// Re-scans the 3×3 cell neighborhood around <paramref name="entity"/> and updates
     /// its <see cref="VisibilitySet"/> (bidirectional add/remove). Only triggers if the
-    /// entity has moved more than <see cref="RangeUpdateThreshold"/> since the last scan.
+    /// entity has moved at least <see cref="RangeUpdateThreshold"/> since the last scan.
     /// </summary>
     internal void UpdateVisibility(WorldEntity entity, bool force = false)
     {
@@ -745,6 +734,7 @@ public sealed class Region : IDisposable
             if (other.ObjectId == 0 ||
                 entity.Position.DistanceSquared2D(other.Position) > MaxVisibilitySquared)
             {
+                NotifyVisibilityLost(entity, other);
                 entity.Visibility.Remove(other);
                 other.Visibility.Remove(entity);
             }
@@ -752,6 +742,19 @@ public sealed class Region : IDisposable
     }
 
     // ── Visibility Notifications ─────────────────────────────────────
+
+    // A single scan unlinks both sides, so notify both observers before unlinking.
+    private void NotifyVisibilityLost(WorldEntity entity, WorldEntity other)
+    {
+        if (other.ObjectId == 0)
+            return;
+
+        if (other is PlayerEntity { IsActive: true } observer)
+            _dispatcher.Dispatch(new EntityLeftVisibility(observer, entity));
+
+        if (entity is PlayerEntity { IsActive: true } player)
+            _dispatcher.Dispatch(new EntityLeftVisibility(player, other));
+    }
 
     /// <summary>
     /// Notifies <paramref name="player"/> that <paramref name="target"/> has entered

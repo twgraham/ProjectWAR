@@ -10,7 +10,7 @@ client, and evidence linking a particular packet to a particular state change.
 |---|---|---|
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
-| `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, plus target selection, switching and clearing over TCP. |
+| `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
 | `AutoAttackScenarioTests` | Tested offline | Toggle behavior, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
@@ -229,6 +229,20 @@ create packet and the player's visibility set. The targeting test sends
 Clearing verifies the server's zero target ID. The original client's target
 slots, flag semantics and UI behavior remain unverified.
 
+`Movement_LeavingAndReturningToVisibilityRemovesAndRecreatesTheSameCreature`
+places a dummy exactly 4,800 units away. The peer selects it, clears the
+selection, then moves 100 units away and back using `F_PLAYER_STATE2`.
+Each move reaches the region's rescan threshold. The peer expects
+`F_REMOVE_PLAYER` on exit and `F_CREATE_MONSTER` plus `F_OBJECT_STATE`
+on return. Region reads confirm that the creature remains alive outside
+the player's visibility set. The peer can select the same OID again.
+The scenario leaves automatic target clearing on range loss untested.
+
+`Moving_players_leaving_range_notify_each_other_once` drives both players
+out of range in one region tick. The first rescan removes the pair from
+both visibility sets and notifies both active observers. The second scan
+must not send a duplicate removal.
+
 ### Auto-attacks
 
 The fixture player faces decreasing Y. After the selection above, the dummy
@@ -392,10 +406,10 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify visibility changes during movement.** Move the simulated player
-   across the visibility boundary and back. Check removal and reappearance
-   packets against the region visibility set and confirm the creature can
-   be selected again.
+3. **Verify melee range during movement.** Enable auto-attack against a
+   visible enemy outside melee reach, then move into reach without toggling
+   again. Correlate the first swing, damage and remaining HP with region
+   state. Check that stepping back out of reach prevents further hits.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
