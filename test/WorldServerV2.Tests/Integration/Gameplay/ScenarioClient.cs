@@ -9,6 +9,10 @@ namespace WorldServerV2.Tests.Integration.Gameplay;
 /// <summary>Sequential observations from the simulated peer. Unexpected packets fail the exchange.</summary>
 internal sealed class ScenarioClient(GameClientSimulator client, IPacketSerializer codec)
 {
+    public async Task<ushort> WaitForRemovalAsync(CancellationToken ct) =>
+        codec.Deserialize<RemovePlayerResponse>(
+            await ExpectAsync(Opcodes.F_REMOVE_PLAYER, ct, allowCombatUpdates: true)).Oid;
+
     public async Task<VisibleCreature> WaitForCreatureAsync(CancellationToken ct)
     {
         var create = await ExpectAsync(Opcodes.F_CREATE_MONSTER, ct);

@@ -121,6 +121,63 @@ public class WorldTopologyTests
     private static WorldPosition CenterPos(int offsetX = 0, int offsetY = 0)
         => new(1, 5 * 4096 + offsetX, 5 * 4096 + offsetY, 0, 0, 100);
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(500)]
+    public void CellSpawn_OnlyRespawnsAtConfiguredDeadline(int delayMs)
+    {
+        var spawn = new SpawnDescriptor
+        {
+            Entry = 1, RegionId = 1, ZoneId = 100, Position = CenterPos(100),
+            RespawnDelayMs = (uint)delayMs, EmoteOverride = 7
+        };
+        var spawns = SpawnData.Empty with
+        {
+            Creatures = new Dictionary<CellKey, IReadOnlyList<SpawnDescriptor>>
+            {
+                [new CellKey(1, 5, 5)] = [spawn]
+            }.ToFrozenDictionary()
+        };
+        var proto = new CreatureProto { Entry = 1, Name = "Mob", MinLevel = 10, MaxLevel = 10 };
+        var data = TestGameData.Create(CareerStatData.Empty, AbilityData.Empty, creatures: [proto], spawns: spawns);
+        using var region = new Region(1, StubDispatcher, new EntityFactory(data), data, Logger, Metrics);
+        AddEntityDirectly(region, MakePlayer(), CenterPos());
+        var cell = region.GetCell(5, 5)!;
+        var creature = cell.Entities.OfType<CreatureEntity>().Single();
+
+        foreach (var deathTick in new[] { 1000, 2000 })
+        {
+            region.EnqueueMove(creature, CenterPos(200));
+            region.Tick(deathTick - 1);
+            creature.Health.TakeDamage(creature.Health.Max);
+            region.Tick(deathTick);
+            region.GetEntityByOid(creature.ObjectId).ShouldBeSameAs(creature);
+            if (delayMs == 0)
+            {
+                region.Tick(deathTick + 60_000);
+                cell.Entities.OfType<CreatureEntity>().Single().ShouldBeSameAs(creature);
+                creature.Health.IsDead.ShouldBeTrue();
+                return;
+            }
+
+            if (delayMs > 1)
+            {
+                var oid = creature.ObjectId;
+                region.Tick(deathTick + delayMs - 1);
+                region.GetEntityByOid(oid).ShouldBeNull();
+                region.EntityCount.ShouldBe(1);
+            }
+
+            region.Tick(deathTick + delayMs);
+            creature.ObjectId.ShouldBe((ushort)0);
+            creature = cell.Entities.OfType<CreatureEntity>().Single();
+            creature.Position.ShouldBe(spawn.Position);
+            creature.Emote.ShouldBe((byte)7);
+            creature.Health.Current.ShouldBe(creature.Health.Max);
+        }
+    }
+
     // ═══════════════════════════════════════════════════════════════════
     // WorldPosition
     // ═══════════════════════════════════════════════════════════════════

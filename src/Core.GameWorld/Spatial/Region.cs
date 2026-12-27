@@ -471,6 +471,15 @@ public sealed class Region : IDisposable
         //     for voluntary leave-world such as logout or region transfer).
         foreach (var other in entity.Visibility.Entities)
         {
+            if (entity is CreatureEntity && other is UnitEntity unit)
+            {
+                // The released OID may immediately identify a different creature.
+                if (unit.CurrentTargetOid == oid)
+                    unit.CurrentTargetOid = null;
+                if (unit.AutoAttack.Target == entity)
+                    unit.AutoAttack.StopAttack();
+            }
+
             if (other is PlayerEntity observer && observer.IsActive)
                 _dispatcher.Dispatch(new EntityLeftVisibility(observer, entity));
 
@@ -602,7 +611,17 @@ public sealed class Region : IDisposable
 
         // Dispatch all events emitted during this tick
         for (var i = 0; i < _tickEvents.Count; i++)
-            _dispatcher.Dispatch(_tickEvents[i]);
+        {
+            var tickEvent = _tickEvents[i];
+            _dispatcher.Dispatch(tickEvent);
+            if (tickEvent is EntityDied { Entity: CreatureEntity { Respawn: { } descriptor } creature })
+            {
+                // Keep the OID valid through the rest of the lethal swing's events.
+                // Removal runs next tick, ahead of even a one-tick respawn.
+                EnqueueRemove(creature);
+                _respawnScheduler.Schedule(descriptor, tickMs);
+            }
+        }
 
         _tickEvents.Clear();
     }
@@ -883,12 +902,6 @@ public sealed class Region : IDisposable
             {
                 var entity = _entityFactory.CreateCreature(descriptor);
                 EnqueueAdd(entity, descriptor.Position);
-
-                if (descriptor.RespawnDelayMs > 0)
-                {
-                    // Pre-register for respawn: when the entity dies, the health component
-                    // will call _respawnScheduler.Schedule. For now we only load, not pre-queue.
-                }
             }
         }
 

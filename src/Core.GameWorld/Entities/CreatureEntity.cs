@@ -1,5 +1,6 @@
 using Core.Domain.Entities;
 using Core.GameWorld.Combat.AutoAttack;
+using Core.GameWorld.DataStore.Models;
 using Core.GameWorld.Spawning;
 
 namespace Core.GameWorld.Entities;
@@ -20,6 +21,9 @@ public sealed class CreatureEntity : UnitEntity
 
     /// <summary>The creature template (stats, model, faction, etc.).</summary>
     public CreatureProto Proto { get; }
+
+    /// <summary>Original placement and overrides for creatures that respawn.</summary>
+    internal SpawnDescriptor? Respawn { get; init; }
 
     /// <summary>Shorthand for the prototype's entry ID.</summary>
     public uint Entry => Proto.Entry;

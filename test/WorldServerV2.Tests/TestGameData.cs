@@ -13,7 +13,7 @@ namespace WorldServerV2.Tests;
 internal static class TestGameData
 {
     internal static GameDataStore Create(CareerStatData data, AbilityData abilityData,
-        ZoneInfo[]? zones = null, CreatureProto[]? creatures = null)
+        ZoneInfo[]? zones = null, CreatureProto[]? creatures = null, SpawnData? spawns = null)
     {
         var store = new GameDataStore();
         store.Initialize(new GameDataStore.Snapshot(
@@ -33,7 +33,7 @@ internal static class TestGameData
                 FrozenDictionary<uint, ZoneJump>.Empty),
             data,
             abilityData,
-            SpawnData.Empty));
+            spawns ?? SpawnData.Empty));
         return store;
     }
 }

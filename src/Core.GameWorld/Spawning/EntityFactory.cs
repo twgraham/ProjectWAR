@@ -45,6 +45,7 @@ public sealed class EntityFactory(IGameDataStore gameData) : IEntityFactory
 
         var entity = new CreatureEntity(objectId: 0, proto, maxHealth)
         {
+            Respawn = descriptor.RespawnDelayMs > 0 ? descriptor : null,
             Level   = level,
             Faction = faction,
             ModelId = (proto.Model2 != 0 && _rng.Next(2) == 0) ? proto.Model2 : proto.Model1,
