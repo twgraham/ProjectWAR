@@ -284,41 +284,7 @@ public class CombatRegionHandler :
         // skipping the caster to avoid a duplicate from the direct send above.
         BroadcastToNearbyPlayers(@event.Target, packet, skip: @event.Caster);
 
-        // ── Health bar updates ───────────────────────────────────────
-
-        // Build F_HIT_PLAYER — tells clients to update the target's health bar.
-        // Health was already reduced by AbilityEffectExecutor before this event
-        // was emitted, so Target.Health reflects the post-damage state.
-        var hitPlayer = new HitPlayerResponse
-        {
-            CasterOid = @event.Caster.ObjectId,
-            TargetOid = @event.Target.ObjectId,
-            Health = @event.Target.Health.Current,
-            PctHealth = @event.Target.Health.Percent,
-        };
-
-        // Send F_HIT_PLAYER to the target themselves
-        if (@event.Target is PlayerEntity hitTarget)
-        {
-            var targetSession = _sessionResolver.GetSession(hitTarget);
-            if (targetSession is not null)
-            {
-                targetSession.SendHitPlayer(hitPlayer);
-
-                // Also send F_PLAYER_HEALTH so the player's own HP bar updates
-                targetSession.SendPlayerHealth(new PlayerHealthResponse
-                {
-                    Health = @event.Target.Health.Current,
-                    MaxHealth = @event.Target.Health.Max,
-                    ActionPoints = (ushort)Math.Max(0, hitTarget.ActionPoints),
-                    MaxActionPoints = 250, // TODO: derive from stats
-                });
-            }
-        }
-
-        // Broadcast F_HIT_PLAYER to all nearby players (observers update
-        // the target's nameplate / target-frame health bar)
-        BroadcastToNearbyPlayers(@event.Target, hitPlayer);
+        SendHitHealth(@event.Caster, @event.Target, @event.HealthAfter);
     }
     
     public void Handle(EntityDied @event)
@@ -417,16 +383,20 @@ public class CombatRegionHandler :
         // Broadcast to nearby players, skipping the caster who already received direct.
         BroadcastToNearbyPlayers(@event.Target, packet, skip: @event.Caster);
 
-        // ── Health bar updates ───────────────────────────────────────
+        SendHitHealth(@event.Caster, @event.Target, @event.HealthAfter);
+    }
+
+    private void SendHitHealth(UnitEntity caster, UnitEntity target, HitHealth health)
+    {
         var hitPlayer = new HitPlayerResponse
         {
-            CasterOid = @event.Caster.ObjectId,
-            TargetOid = @event.Target.ObjectId,
-            Health = @event.Target.Health.Current,
-            PctHealth = @event.Target.Health.Percent,
+            CasterOid = caster.ObjectId,
+            TargetOid = target.ObjectId,
+            Health = health.Current,
+            PctHealth = health.Percent,
         };
 
-        if (@event.Target is PlayerEntity hitTarget)
+        if (target is PlayerEntity hitTarget)
         {
             var targetSession = _sessionResolver.GetSession(hitTarget);
             if (targetSession is not null)
@@ -434,15 +404,15 @@ public class CombatRegionHandler :
                 targetSession.SendHitPlayer(hitPlayer);
                 targetSession.SendPlayerHealth(new PlayerHealthResponse
                 {
-                    Health = @event.Target.Health.Current,
-                    MaxHealth = @event.Target.Health.Max,
+                    Health = health.Current,
+                    MaxHealth = health.Max,
                     ActionPoints = (ushort)Math.Max(0, hitTarget.ActionPoints),
                     MaxActionPoints = 250, // TODO: derive from stats
                 });
             }
         }
 
-        BroadcastToNearbyPlayers(@event.Target, hitPlayer);
+        BroadcastToNearbyPlayers(target, hitPlayer);
     }
 
     // ═══════════════════════════════════════════════════════════════════
