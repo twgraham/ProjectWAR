@@ -20,13 +20,20 @@ internal sealed class ScenarioCombat(ScenarioClient client, SwingRecorder record
         try
         {
             var animation = await client.WaitForSwingAsync(ct);
+            waitingFor = nameof(AutoAttackDamageDealt);
+            var snapshot = await recorder.Swings.ReadAsync(ct);
+            // Health.OnDied emits EntityDied before the component reports damage.
+            ObjectDeathResponse? death = null;
+            if (snapshot.After == 0)
+            {
+                waitingFor = nameof(Opcodes.F_OBJECT_DEATH);
+                death = await client.ExpectAsync<ObjectDeathResponse>(Opcodes.F_OBJECT_DEATH, ct);
+            }
             waitingFor = nameof(Opcodes.F_CAST_PLAYER_EFFECT);
             var effect = await client.ExpectAsync<CastPlayerEffectResponse>(Opcodes.F_CAST_PLAYER_EFFECT, ct);
             waitingFor = nameof(Opcodes.F_HIT_PLAYER);
             var hit = await client.ExpectAsync<HitPlayerResponse>(Opcodes.F_HIT_PLAYER, ct);
-            waitingFor = nameof(AutoAttackDamageDealt);
-            var snapshot = await recorder.Swings.ReadAsync(ct);
-            return new ObservedSwing(animation, effect, hit, snapshot);
+            return new ObservedSwing(animation, effect, hit, snapshot, death);
         }
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -36,7 +43,7 @@ internal sealed class ScenarioCombat(ScenarioClient client, SwingRecorder record
 }
 
 internal sealed record ObservedSwing(UseAbilityResponse Animation, CastPlayerEffectResponse Effect,
-    HitPlayerResponse Hit, SwingSnapshot Region);
+    HitPlayerResponse Hit, SwingSnapshot Region, ObjectDeathResponse? Death);
 
 internal sealed record SwingSnapshot(ushort Caster, ushort Target, uint After, uint Maximum,
     uint Damage, bool Defended, bool Critical);
