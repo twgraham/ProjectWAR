@@ -11,7 +11,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
-| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
+| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range during movement, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -259,7 +259,7 @@ swing.Region.After.ShouldBe(before - Math.Min(before, swing.Region.Damage));
 
 `F_SWITCH_ATTACK_MODE` toggles the current state. The test measures HP before
 the request because the region dispatches both swing and damage events after
-entity updates. A test handler copies HP and damage at `AutoAttackDamageDealt`.
+entity updates. A test handler copies caster position, HP and damage at `AutoAttackDamageDealt`.
 For this single attacker without an offhand, each snapshot corresponds in
 order to `F_USE_ABILITY`, then `F_OBJECT_DEATH` on a lethal hit, then
 `F_CAST_PLAYER_EFFECT` and `F_HIT_PLAYER`. Only combat-state notifications
@@ -271,6 +271,21 @@ each parry for zero damage and unchanged HP, then checks the first landed
 hit against the region's damage and remaining HP. Each exchange has a five-second deadline;
 the first hit must land within twelve seconds. A separate out-of-reach
 scenario checks toggling and clearing the target without racing a swing.
+
+`Movement_MeleePausesOutOfReachAndResumesWithoutRetoggling` enables attack
+once, 600 world units from a visible dummy. The player faces decreasing Y
+and has no ranged weapon. The peer sends `F_PLAYER_STATE2` to approach to
+60 units, retreats after a landed hit, then approaches again. Every swing
+must originate at the close position, including parries. The second hit
+uses the remaining HP from the first hit as its starting value.
+
+After the region confirms the retreat, `WaitPastMeleeIntervalAsync` uses
+the production attack interval and region clock. It waits for a tick past
+the deadline because region commands run before entity updates. A ping
+then detects any queued swing, including one that dealt zero damage.
+HP must stay unchanged while the selection and attack remain active.
+These are discrete position updates from the simulated peer; the test
+does not measure continuous movement or the exact edge of melee reach.
 
 `Overkill_AnnouncesDeathOnceAndStopsAttacking` caps the dummy at one HP
 before placement. The effect reports the full rolled damage, while the target
@@ -406,10 +421,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify melee range during movement.** Enable auto-attack against a
-   visible enemy outside melee reach, then move into reach without toggling
-   again. Correlate the first swing, damage and remaining HP with region
-   state. Check that stepping back out of reach prevents further hits.
+3. **Verify melee facing.** Keep the player in reach, turn away from the
+   target for a full attack interval, then face it again. Check that swings
+   pause and resume without changing the selected target or toggling attack.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

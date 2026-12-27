@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using Core.Domain.Entities;
 using Core.GameWorld.Combat;
 using Core.GameWorld.Combat.Abilities;
+using Core.GameWorld.Combat.AutoAttack;
 using Core.GameWorld.DataStore;
 using Core.GameWorld.DataStore.Models;
 using Core.GameWorld.Entities;
@@ -93,6 +94,27 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
     public Task<uint> ReadHealthAsync(ushort oid, CancellationToken ct) =>
         ReadAsync((context, _) => (context.GetEntity(oid) as UnitEntity)?.Health.Current
             ?? throw new InvalidOperationException($"No unit at OID {oid}."), ct);
+
+    /// <summary>Advance past a full attack interval on the region clock, including the due tick's entity update.</summary>
+    public async Task WaitPastMeleeIntervalAsync(CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var until = await ReadAsync((context, tick) =>
+        {
+            var player = context.GetEntity(playerOid) as PlayerEntity
+                ?? throw new InvalidOperationException($"No player at OID {playerOid}.");
+            var speed = player.GetWeaponInfo(WeaponSlot.MainHand)?.Speed ?? new AutoAttackConfig().DefaultWeaponSpeed;
+            return tick + AutoAttackComponent.ComputeAttackInterval(player, speed);
+        }, deadline.Token);
+
+        // Commands run before entity updates. A later tick proves the due update has run.
+        long now;
+        do
+        {
+            now = await ReadAsync((_, tick) => tick, deadline.Token);
+        } while (now <= until);
+    }
 
     public Task<AbilitySnapshot> ReadAbilityAsync(ushort entry, CancellationToken ct) =>
         ReadAsync((context, tick) =>
