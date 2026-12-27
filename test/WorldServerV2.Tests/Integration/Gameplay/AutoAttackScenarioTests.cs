@@ -10,10 +10,54 @@ public sealed class AutoAttackScenarioTests
     {
         var ct = TestContext.Current.CancellationToken;
         await using var scenario = await GameScenario.CreateAsync(ct);
+        var swing = await AttackUntilHitAsync(scenario, ct);
+        swing.Death.ShouldBeNull();
+        swing.Region.After.ShouldBeGreaterThan((uint)ushort.MaxValue);
+        swing.Region.After.ShouldBe(swing.Region.Maximum - swing.Region.Damage);
+    }
+
+    [Fact]
+    public async Task Overkill_AnnouncesDeathOnceAndStopsAttacking()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var swing = await AttackUntilHitAsync(scenario, ct, maxHealth: 1);
+        var oid = swing.Region.Target;
+        swing.Death.ShouldNotBeNull().ObjectId.ShouldBe(oid);
+        swing.Region.Maximum.ShouldBe(1u);
+        swing.Region.Damage.ShouldBeGreaterThan(swing.Region.Maximum);
+        swing.Region.After.ShouldBe(0u);
+        swing.Hit.Health.ShouldBe(0u);
+        swing.Hit.PctHealth.ShouldBe((byte)0);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(0u);
+
+        // The component checks for a dead target when the next swing is due.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        PlayerSnapshot stopped;
+        do
+        {
+            stopped = await scenario.World.ReadPlayerAsync(deadline.Token);
+        } while (stopped.IsAttacking);
+        stopped.AttackTargetOid.ShouldBeNull();
+        stopped.TargetOid.ShouldBe(oid);
+
+        // A new toggle cannot restart against the corpse. A duplicate death or
+        // another swing queued before the pong also fails this exchange.
+        await scenario.Combat.ToggleAutoAttackAsync(ct);
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+        var retry = await scenario.World.ReadPlayerAsync(ct);
+        retry.IsAttacking.ShouldBeFalse();
+        retry.AttackTargetOid.ShouldBeNull();
+    }
+
+    private static async Task<ObservedSwing> AttackUntilHitAsync(GameScenario scenario, CancellationToken ct,
+        uint? maxHealth = null)
+    {
         var entry = await scenario.LoginAsync(ct);
         var player = entry.Player.Position;
         // Heading 2048 faces decreasing Y. The unarmed fixture has no offhand or ranged weapon.
-        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - 60 }, ct);
+        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - 60 }, ct, maxHealth);
         var enemy = await scenario.Client.WaitForCreatureAsync(ct);
         (await scenario.Targets.SelectEnemyAsync(enemy, ct)).TargetOid.ShouldBe(oid);
         var before = await scenario.World.ReadHealthAsync(oid, ct);
@@ -24,7 +68,8 @@ public sealed class AutoAttackScenarioTests
         deadline.CancelAfter(TimeSpan.FromSeconds(12));
         while (true)
         {
-            var (animation, effect, hit, region) = await scenario.Combat.WaitForSwingAsync(deadline.Token);
+            var swing = await scenario.Combat.WaitForSwingAsync(deadline.Token);
+            var (animation, effect, hit, region, _) = swing;
             region.Caster.ShouldBe(entry.Identity.Oid);
             region.Target.ShouldBe(oid);
             animation.AbilityEntry.ShouldBe((ushort)0);
@@ -39,9 +84,9 @@ public sealed class AutoAttackScenarioTests
             hit.Health.ShouldBe(region.After);
             hit.PctHealth.ShouldBe((byte)(100 * region.After / region.Maximum));
             before.ShouldBe(region.Maximum);
-            region.After.ShouldBeGreaterThan((uint)ushort.MaxValue);
             if (region.Defended)
             {
+                swing.Death.ShouldBeNull();
                 effect.Event.ShouldBe(CombatEvent.Parry);
                 effect.DamageAmount.ShouldBe(0);
                 region.Damage.ShouldBe(0u);
@@ -51,9 +96,8 @@ public sealed class AutoAttackScenarioTests
 
             effect.Event.ShouldBe(region.Critical ? CombatEvent.Critical : CombatEvent.Hit);
             region.Damage.ShouldBeGreaterThan(0u);
-            region.After.ShouldBe(before - region.Damage);
             effect.DamageAmount.ShouldBe(-(int)region.Damage);
-            break;
+            return swing;
         }
     }
 

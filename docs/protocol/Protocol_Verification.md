@@ -11,7 +11,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, plus target selection, switching and clearing over TCP. |
-| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, damage and remaining 32-bit creature HP through the production combat path. |
+| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -239,22 +239,34 @@ var before = await scenario.World.ReadHealthAsync(oid, ct);
 await scenario.Combat.ToggleAutoAttackAsync(ct);
 var swing = await scenario.Combat.WaitForSwingAsync(ct);
 swing.Hit.Health.ShouldBe(swing.Region.After);
-swing.Effect.DamageAmount.ShouldBe((int)swing.Region.After - (int)before);
+swing.Effect.DamageAmount.ShouldBe(-(int)swing.Region.Damage);
+swing.Region.After.ShouldBe(before - Math.Min(before, swing.Region.Damage));
 ```
 
 `F_SWITCH_ATTACK_MODE` toggles the current state. The test measures HP before
 the request because the region dispatches both swing and damage events after
 entity updates. A test handler copies HP and damage at `AutoAttackDamageDealt`.
 For this single attacker without an offhand, each snapshot corresponds in
-order to one `F_USE_ABILITY`, `F_CAST_PLAYER_EFFECT`, `F_HIT_PLAYER` sequence.
-Only combat-state notifications (`F_UPDATE_STATE/1A`) may intervene between
-sequences. The creature's wounds modifier keeps remaining HP above 65,535.
+order to `F_USE_ABILITY`, then `F_OBJECT_DEATH` on a lethal hit, then
+`F_CAST_PLAYER_EFFECT` and `F_HIT_PLAYER`. Only combat-state notifications
+(`F_UPDATE_STATE/1A`) may intervene between sequences. The default dummy's
+wounds modifier keeps remaining HP above 65,535.
 
 The server uses its normal attack timer and random rolls. The test checks
 each parry for zero damage and unchanged HP, then checks the first landed
-hit against the actual HP loss. Each exchange has a five-second deadline;
+hit against the region's damage and remaining HP. Each exchange has a five-second deadline;
 the first hit must land within twelve seconds. A separate out-of-reach
 scenario checks toggling and clearing the target without racing a swing.
+
+`Overkill_AnnouncesDeathOnceAndStopsAttacking` caps the dummy at one HP
+before placement. The effect reports the full rolled damage, while the target
+loses one HP and the hit packet reports zero HP and zero percent. The test
+checks the dead object's ID, then reads region snapshots until the attack
+stops (the server checks for death when the next swing is due). The corpse
+remains selected. A new toggle must leave attacking disabled. The following
+pong bounds the check for duplicate death notifications or additional swings.
+These assertions describe server behavior; the original client's death UI
+and the meaning of the remaining death packet fields are unverified.
 
 ### Packet and addon tests
 
@@ -316,9 +328,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Extend combat coverage.** Exercise lethal damage against a low-health
-   creature. Distinguish the displayed damage amount from HP loss on overkill.
-   Verify death notifications and attack termination before testing respawn.
+3. **Verify creature lifecycle after death.** Trace how a persistent spawn
+   reaches `RespawnScheduler`. Cover corpse removal, delayed reappearance and
+   restored HP. Check that temporary dummies with no respawn delay stay dead.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
