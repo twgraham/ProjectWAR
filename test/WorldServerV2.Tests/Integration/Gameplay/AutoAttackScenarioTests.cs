@@ -125,6 +125,59 @@ public sealed class AutoAttackScenarioTests
         (await scenario.World.ReadHealthAsync(first.Target, ct)).ShouldBe(resumed.Region.After);
     }
 
+    [Fact]
+    public async Task SwitchingEnemies_StopsMeleeUntilTheNextToggleHitsOnlyTheNewTarget()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var entry = await scenario.LoginAsync(ct);
+        var player = entry.Player.Position;
+        var caster = entry.Identity.Oid;
+
+        // Both enemies stay in reach and in the front arc throughout the exchange.
+        async Task<VisibleCreature> SpawnAsync(int offset)
+        {
+            var position = player with { X = player.X + offset, Y = player.Y - 48 };
+            var oid = await scenario.World.SpawnTrainingDummyAsync(position, ct);
+            var enemy = await scenario.Client.WaitForCreatureAsync(ct);
+            enemy.Oid.ShouldBe(oid);
+            return enemy;
+        }
+
+        var first = await SpawnAsync(-24);
+        var second = await SpawnAsync(24);
+        second.Oid.ShouldNotBe(first.Oid);
+        var firstHp = await scenario.World.ReadHealthAsync(first.Oid, ct);
+        var secondHp = await scenario.World.ReadHealthAsync(second.Oid, ct);
+        (await scenario.Targets.SelectEnemyAsync(first, ct)).TargetOid.ShouldBe(first.Oid);
+        await scenario.Combat.ToggleAutoAttackAsync(ct);
+        var hit = await WaitForHitAsync(scenario, caster, player, first.Oid, (firstHp, firstHp), ct);
+        hit.Region.After.ShouldBe(firstHp - hit.Region.Damage);
+        var active = await scenario.World.ReadPlayerAsync(ct);
+        active.IsAttacking.ShouldBeTrue();
+        active.AttackTargetOid.ShouldBe(first.Oid);
+
+        var switched = await scenario.Targets.SelectEnemyAsync(second, ct, allowCombatUpdates: true);
+        switched.PlayerOid.ShouldBe(caster);
+        switched.TargetOid.ShouldBe(second.Oid);
+        // F_SET_TARGET follows enqueueing StopAutoAttackAction; read its result on the region.
+        var stopped = await scenario.World.ReadPlayerAsync(ct);
+        stopped.TargetOid.ShouldBe(second.Oid);
+        stopped.IsAttacking.ShouldBeFalse();
+        stopped.AttackTargetOid.ShouldBeNull();
+
+        await scenario.World.WaitPastMeleeIntervalAsync(ct);
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+        (await scenario.World.ReadHealthAsync(first.Oid, ct)).ShouldBe(hit.Region.After);
+        (await scenario.World.ReadHealthAsync(second.Oid, ct)).ShouldBe(secondHp);
+
+        await scenario.Combat.ToggleAutoAttackAsync(ct);
+        var next = await WaitForHitAsync(scenario, caster, player, second.Oid, (secondHp, secondHp), ct);
+        next.Region.After.ShouldBe(secondHp - next.Region.Damage);
+        (await scenario.World.ReadHealthAsync(second.Oid, ct)).ShouldBe(next.Region.After);
+        (await scenario.World.ReadHealthAsync(first.Oid, ct)).ShouldBe(hit.Region.After);
+    }
+
     private static async Task CheckMeleePauseAsync(GameScenario scenario, WorldPosition position,
         ushort oid, uint remaining, CancellationToken ct)
     {
