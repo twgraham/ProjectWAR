@@ -11,7 +11,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `SimulatedScenario` | Tested offline | Production session send extension, serializer and TCP transport emit a known 72-byte `0x46` fixture twice with different armor. |
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
-| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
+| `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, target switching during combat, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -294,6 +294,20 @@ HP must stay unchanged while the selection and attack remain active.
 These discrete updates from the simulated peer do not establish original-client
 behavior, continuous movement or the exact boundaries of melee reach and facing.
 
+`SwitchingEnemies_StopsMeleeUntilTheNextToggleHitsOnlyTheNewTarget` keeps
+two dummies in front of the player and within melee reach. After a landed
+hit, the peer selects the second dummy. While waiting for `F_SET_TARGET`,
+this exchange permits only intervening combat-state updates (`F_UPDATE_STATE/1A`).
+The handler queues the stop before sending the acknowledgement. A region
+snapshot verifies that the second dummy is selected, auto-attack is off
+and the attack target is empty.
+
+The peer checks for an unexpected swing over a full attack interval and
+verifies both HP values. After a new toggle, every swing and parry must
+reference the second dummy. A landed hit reduces only its HP. This records
+the V2 server's response to explicit requests; the original client's choice
+of requests when switching enemies remains unverified.
+
 `Overkill_AnnouncesDeathOnceAndStopsAttacking` caps the dummy at one HP
 before placement. The effect reports the full rolled damage, while the target
 loses one HP and the hit packet reports zero HP and zero percent. The test
@@ -428,10 +442,10 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify switching targets during melee.** Select a second enemy after a
-   landed hit. Check that switching stops the current attack and neither
-   enemy takes damage until the next toggle. Verify that the next swing
-   targets the newly selected enemy.
+3. **Verify the transition from an ability to melee.** Cast Training Bolt
+   against a target in melee reach. Without sending an attack toggle,
+   correlate ability damage and the first auto-attack with the same target
+   and check the successive HP values.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
