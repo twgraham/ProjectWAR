@@ -6,6 +6,21 @@ namespace WorldServerV2.Tests.Integration.Gameplay;
 
 internal static class MeleeAssertions
 {
+    internal static async Task WaitForAttackToStopAsync(GameScenario scenario, ushort target, CancellationToken ct)
+    {
+        // The component checks for a dead target when the next swing is due.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        PlayerSnapshot stopped;
+        do
+        {
+            stopped = await scenario.World.ReadPlayerAsync(deadline.Token);
+        } while (stopped.IsAttacking);
+        stopped.AttackTargetOid.ShouldBeNull();
+        stopped.TargetOid.ShouldBe(target);
+        stopped.VisibleOids.ShouldContain(target);
+    }
+
     internal static async Task<ObservedSwing> WaitForHitAsync(GameScenario scenario, ushort caster,
         WorldPosition position, ushort oid, (uint Current, uint Maximum) health, CancellationToken ct)
     {

@@ -84,12 +84,39 @@ public sealed class AbilityScenarioTests
         await using var scenario = await GameScenario.CreateAsync(ct, CreateData(boltApCost: cost));
         var (entry, oid, hp, before) = await PrepareBoltAsync(scenario, ct, distance: 600);
         before.ActionPoints.ShouldBe(cost - 1);
+        await CheckRejectedBoltAsync(scenario, entry.Identity.Oid, oid, hp, before, AbilityFailure.NotEnoughAp, ct);
+    }
+
+    [Fact]
+    public async Task Cast_SelectedMeleeCorpseRejectsWithoutCostDamageOrAnotherDeath()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var (entry, oid, hp, _) = await PrepareBoltAsync(scenario, ct, distance: 60, maxHealth: 1);
+        var caster = entry.Identity.Oid;
+        // Kill with melee so Training Bolt is still available against the selected corpse.
+        await scenario.Combat.ToggleAutoAttackAsync(ct);
+        var swing = await MeleeAssertions.WaitForHitAsync(scenario, caster, entry.Player.Position, oid, (hp, hp), ct);
+        swing.Death.ShouldNotBeNull().ObjectId.ShouldBe(oid);
+        swing.Hit.Health.ShouldBe(0u);
+        await MeleeAssertions.WaitForAttackToStopAsync(scenario, oid, ct);
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(0u);
+        var before = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
+        before.ActionPoints.ShouldBeGreaterThanOrEqualTo((int)TrainingBolt.ApCost);
+        await CheckRejectedBoltAsync(scenario, caster, oid, 0, before, AbilityFailure.TargetDead, ct);
+    }
+
+    private static async Task CheckRejectedBoltAsync(GameScenario scenario, ushort caster, ushort oid,
+        uint hp, AbilitySnapshot before, AbilityFailure reason, CancellationToken ct)
+    {
         before.Casting.ShouldBeFalse();
         before.OnGlobalCooldown.ShouldBeFalse();
         before.OnCooldown.ShouldBeFalse();
 
         await scenario.Abilities.CastAsync(TrainingBolt.Entry, Sequence, ct);
-        await ExpectCancellationAsync(scenario.Client, entry.Identity.Oid, oid, AbilityFailure.NotEnoughAp, ct);
+        await ExpectCancellationAsync(scenario.Client, caster, oid, reason, ct);
         (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct)).ShouldBe(before);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(hp);
         var player = await scenario.World.ReadPlayerAsync(ct);

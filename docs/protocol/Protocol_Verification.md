@@ -12,7 +12,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
 | `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, target switching during combat, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
-| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, exact and insufficient AP, cooldown rejection and expiry, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
+| `AbilityScenarioTests` | Tested offline | Cast validation including dead targets, movement interruption, exact and insufficient AP, cooldown rejection and expiry, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -422,6 +422,19 @@ ping. A second death or any swing before the pong fails the exchange.
 This checks V2 server behavior with a simulated peer; the original client's
 handling of lethal casts remains unverified.
 
+`Cast_SelectedMeleeCorpseRejectsWithoutCostDamageOrAnotherDeath` kills
+a one-HP temporary dummy with melee so Training Bolt remains available.
+The peer observes the death and zero HP, then waits for the region to
+stop attacking while the corpse stays visible and selected. A ping
+separates the melee exchange from the cast request.
+
+With enough AP and both cooldowns clear, the peer casts against the same
+OID. It expects `F_USE_ABILITY` cancellation with `TargetDead`, followed by
+`F_UPDATE_STATE/1B`. Region snapshots verify unchanged AP, cast state,
+cooldowns, selection and zero target HP. A second ping checks for any
+unexpected damage or repeat death packet. Whether the original client
+would send this request remains unverified.
+
 Before any selection, `CombatService` silently ignores the request. A ping
 and region read bound that check. Clearing a selection sets OID zero and
 reaches region validation (`InvalidTarget`). A visible enemy 2,400 units
@@ -512,9 +525,10 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify casting against a dead target.** Kill a temporary dummy with
-   melee, then cast Training Bolt against the selected corpse. Check
-   `TargetDead`, unchanged AP and cooldowns, and no additional death or damage.
+3. **Verify a target switch during casting.** Start Training Bolt against
+   one enemy, select a second enemy after the cast-start packet and compare
+   the completion and damage OIDs with both enemies' HP and the player's
+   current selection.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

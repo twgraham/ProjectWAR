@@ -32,16 +32,7 @@ public sealed class AutoAttackScenarioTests
         swing.Hit.PctHealth.ShouldBe((byte)0);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(0u);
 
-        // The component checks for a dead target when the next swing is due.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        PlayerSnapshot stopped;
-        do
-        {
-            stopped = await scenario.World.ReadPlayerAsync(deadline.Token);
-        } while (stopped.IsAttacking);
-        stopped.AttackTargetOid.ShouldBeNull();
-        stopped.TargetOid.ShouldBe(oid);
+        await WaitForAttackToStopAsync(scenario, oid, ct);
 
         // A new toggle cannot restart against the corpse. A duplicate death or
         // another swing queued before the pong also fails this exchange.
