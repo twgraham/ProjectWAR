@@ -84,6 +84,40 @@ public sealed class AbilityScenarioTests
     }
 
     [Fact]
+    public async Task Cast_AbilityCooldownRejectsRecastWithoutCostDamageOrTimerReset()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct);
+        var caster = entry.Identity.Oid;
+        var remaining = await ExpectBoltDamageAsync(scenario.Client, caster, oid, hp, ct);
+        var state = await scenario.Client.WaitForObjectStateAsync(ct);
+        state.Oid.ShouldBe(oid);
+        state.PctHealth.ShouldBe((byte)(100 * remaining / hp));
+
+        // Both cooldowns return the same failure code. Isolate the ability timer.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        AbilitySnapshot beforeRetry;
+        do
+        {
+            beforeRetry = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, deadline.Token);
+        } while (beforeRetry.OnGlobalCooldown);
+        beforeRetry.OnCooldown.ShouldBeTrue();
+        beforeRetry.Casting.ShouldBeFalse();
+        beforeRetry.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
+
+        const byte retry = Sequence + 1;
+        await scenario.Abilities.CastAsync(TrainingBolt.Entry, retry, ct);
+        await ExpectCancellationAsync(scenario.Client, caster, oid, AbilityFailure.Cooldown, ct, retry);
+        // Equality includes the absolute expiry tick: rejection must not restart the timer.
+        (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct)).ShouldBe(beforeRetry);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+    }
+
+    [Fact]
     public async Task Cast_InMeleeReachStartsAutoAttackAndReportsEachHitInOrder()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -198,10 +232,10 @@ public sealed class AbilityScenarioTests
     }
 
     private static async Task ExpectCancellationAsync(ScenarioClient client, ushort caster, ushort target,
-        AbilityFailure reason, CancellationToken ct)
+        AbilityFailure reason, CancellationToken ct, byte sequence = Sequence)
     {
         var cancelled = await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct);
-        CheckCast(cancelled, caster, target, 0);
+        CheckCast(cancelled, caster, target, 0, sequence);
         cancelled.FailCode.ShouldBe((ushort)reason);
         var release = await client.ExpectAsync<CastCompletionResponse>(Opcodes.F_UPDATE_STATE, ct);
         release.StateOpcode.ShouldBe((byte)0x1B);
@@ -209,13 +243,14 @@ public sealed class AbilityScenarioTests
         release.AbilityEntry.ShouldBe(TrainingBolt.Entry);
     }
 
-    private static void CheckCast(UseAbilityResponse cast, ushort caster, ushort target, byte state)
+    private static void CheckCast(UseAbilityResponse cast, ushort caster, ushort target, byte state,
+        byte sequence = Sequence)
     {
         cast.AbilityEntry.ShouldBe(TrainingBolt.Entry);
         cast.CasterOid.ShouldBe(caster);
         cast.TargetOid.ShouldBe(target);
         cast.EffectId.ShouldBe(TrainingBolt.EffectId);
-        cast.CastSequence.ShouldBe(Sequence);
+        cast.CastSequence.ShouldBe(sequence);
         cast.State.ShouldBe(state);
     }
 }
