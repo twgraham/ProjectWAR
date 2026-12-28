@@ -17,12 +17,14 @@ namespace WorldServerV2.Tests.Integration.Gameplay;
 internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushort playerOid)
 {
     private const uint DummyEntry = 1;
-    internal static readonly AbilityDefinition TrainingBolt = new()
+    internal static readonly AbilityDefinition TrainingBolt = CreateTrainingBolt(30_000);
+
+    private static AbilityDefinition CreateTrainingBolt(ushort cooldownMs) => new()
     {
         Entry = 9900, Name = "Training Bolt", CareerLine = 1, MasteryTree = 0, MinimumRank = 1,
         AbilityType = AbilityType.Verbal, Origin = AbilityOrigin.Standard, EffectId = 123,
         // Leave time for the peer to turn and move after observing the cast-start packet.
-        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 1500, ApCost = 15, Cooldown = 30_000,
+        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 1500, ApCost = 15, Cooldown = cooldownMs,
         Commands =
         [
             new AbilityCommandDefinition
@@ -37,7 +39,7 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
         ]
     };
 
-    internal static GameDataStore CreateData()
+    internal static GameDataStore CreateData(ushort? boltCooldownMs = null)
     {
         var stats = new Dictionary<(byte, byte), CareerStatEntry[]>
         {
@@ -51,9 +53,10 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
             WoundsModifier = 100, // Keep post-hit HP above the 16-bit boundary.
             Faction = (byte)CreatureFlags.RealmDestruction, States = [25], FigLeafData = [1, 10]
         };
+        var bolt = boltCooldownMs is { } ms ? CreateTrainingBolt(ms) : TrainingBolt;
         var abilities = new AbilityData(
-            new[] { TrainingBolt }.ToFrozenDictionary(a => a.Entry),
-            new Dictionary<byte, AbilityDefinition[]> { [1] = [TrainingBolt] }.ToFrozenDictionary(),
+            new[] { bolt }.ToFrozenDictionary(a => a.Entry),
+            new Dictionary<byte, AbilityDefinition[]> { [1] = [bolt] }.ToFrozenDictionary(),
             FrozenDictionary<byte, AbilityDefinition[]>.Empty);
         return TestGameData.Create(new CareerStatData(stats.ToFrozenDictionary()), abilities,
             zones: [zone], creatures: [dummy]);

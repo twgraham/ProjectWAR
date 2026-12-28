@@ -22,17 +22,22 @@ public sealed class AbilityScenarioTests
         (await scenario.World.ReadPlayerAsync(ct)).IsAttacking.ShouldBeFalse();
         var hp = await scenario.World.ReadHealthAsync(oid, ct);
         var before = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
-        await scenario.Abilities.CastAsync(TrainingBolt.Entry, Sequence, ct);
+        await BeginBoltAsync(scenario, entry.Identity.Oid, oid, Sequence, ct);
+        return (entry, oid, hp, before);
+    }
 
-        var timer = await client.ExpectAsync<CastBarTimerResponse>(Opcodes.F_SET_ABILITY_TIMER, ct);
+    private static async Task BeginBoltAsync(GameScenario scenario, ushort caster, ushort oid, byte sequence,
+        CancellationToken ct)
+    {
+        await scenario.Abilities.CastAsync(TrainingBolt.Entry, sequence, ct);
+        var timer = await scenario.Client.ExpectAsync<CastBarTimerResponse>(Opcodes.F_SET_ABILITY_TIMER, ct);
         timer.TimerType.ShouldBe((byte)1);
         timer.AbilityEntry.ShouldBe(TrainingBolt.Entry);
-        timer.CastSequence.ShouldBe(Sequence);
+        timer.CastSequence.ShouldBe(sequence);
         timer.Duration.ShouldBe(TrainingBolt.CastTime);
-        var start = await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct);
-        CheckCast(start, entry.Identity.Oid, oid, 1);
+        var start = await scenario.Client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct);
+        CheckCast(start, caster, oid, 1, sequence);
         start.CastTime.ShouldBe((uint)timer.Duration);
-        return (entry, oid, hp, before);
     }
 
     [Fact]
@@ -75,12 +80,27 @@ public sealed class AbilityScenarioTests
         await CheckBoltCostAsync(scenario, before, ct);
     }
 
-    private static async Task CheckBoltCostAsync(GameScenario scenario, AbilitySnapshot before, CancellationToken ct)
+    private static async Task<AbilitySnapshot> CheckBoltCostAsync(GameScenario scenario, AbilitySnapshot before,
+        CancellationToken ct)
     {
         var after = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
         after.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
         after.Casting.ShouldBeFalse();
         after.OnCooldown.ShouldBeTrue();
+        return after;
+    }
+
+    private static async Task<AbilitySnapshot> WaitForCooldownsAsync(GameScenario scenario, CancellationToken ct,
+        bool includeAbility)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        AbilitySnapshot state;
+        do
+        {
+            state = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, deadline.Token);
+        } while (state.OnGlobalCooldown || (includeAbility && state.OnCooldown));
+        return state;
     }
 
     [Fact]
@@ -96,13 +116,7 @@ public sealed class AbilityScenarioTests
         state.PctHealth.ShouldBe((byte)(100 * remaining / hp));
 
         // Both cooldowns return the same failure code. Isolate the ability timer.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(5));
-        AbilitySnapshot beforeRetry;
-        do
-        {
-            beforeRetry = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, deadline.Token);
-        } while (beforeRetry.OnGlobalCooldown);
+        var beforeRetry = await WaitForCooldownsAsync(scenario, ct, includeAbility: false);
         beforeRetry.OnCooldown.ShouldBeTrue();
         beforeRetry.Casting.ShouldBeFalse();
         beforeRetry.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
@@ -115,6 +129,38 @@ public sealed class AbilityScenarioTests
         (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct)).ShouldBe(beforeRetry);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
         await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+    }
+
+    [Fact]
+    public async Task Cast_AfterCooldownExpiryChargesAndDamagesAgainWithNewDeadline()
+    {
+        const ushort cooldownMs = 2000;
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct, CreateData(boltCooldownMs: cooldownMs));
+        // Give each hit a distinct percentage on the wire: 100% -> 90% -> 80%.
+        var (entry, oid, maximum, before) = await StartBoltAsync(scenario, ct, maxHealth: 1000);
+        var caster = entry.Identity.Oid;
+
+        async Task<uint> FinishBoltAsync(uint hp, byte sequence)
+        {
+            var remaining = await ExpectBoltDamageAsync(scenario.Client, caster, oid, hp, ct,
+                sequence, maximum, cooldownMs);
+            var state = await scenario.Client.WaitForObjectStateAsync(ct);
+            state.Oid.ShouldBe(oid);
+            state.PctHealth.ShouldBe((byte)(100 * remaining / maximum));
+            (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
+            return remaining;
+        }
+
+        var firstHp = await FinishBoltAsync(maximum, Sequence);
+        var first = await CheckBoltCostAsync(scenario, before, ct);
+        var ready = await WaitForCooldownsAsync(scenario, ct, includeAbility: true);
+        ready.ActionPoints.ShouldBe(first.ActionPoints);
+        const byte recast = Sequence + 1;
+        await BeginBoltAsync(scenario, caster, oid, recast, ct);
+        await FinishBoltAsync(firstHp, recast);
+        var second = await CheckBoltCostAsync(scenario, ready, ct);
+        second.CooldownExpiry.ShouldBeGreaterThan(first.CooldownExpiry);
     }
 
     [Fact]
@@ -166,10 +212,10 @@ public sealed class AbilityScenarioTests
     }
 
     private static async Task<uint> ExpectBoltDamageAsync(ScenarioClient client, ushort caster, ushort oid,
-        uint hp, CancellationToken ct)
+        uint hp, CancellationToken ct, byte sequence = Sequence, uint? maximum = null, ushort? cooldownMs = null)
     {
         const uint damage = 100;
-        CheckCast(await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct), caster, oid, 2);
+        CheckCast(await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct), caster, oid, 2, sequence);
         if (hp <= damage)
         {
             var death = await client.ExpectAsync<ObjectDeathResponse>(Opcodes.F_OBJECT_DEATH, ct);
@@ -186,10 +232,10 @@ public sealed class AbilityScenarioTests
         hit.CasterOid.ShouldBe(caster);
         hit.TargetOid.ShouldBe(oid);
         hit.Health.ShouldBe(hp - Math.Min(hp, damage));
-        hit.PctHealth.ShouldBe((byte)(100 * hit.Health / hp));
+        hit.PctHealth.ShouldBe((byte)(100 * hit.Health / (maximum ?? hp)));
         var cooldown = await client.WaitForCooldownAsync(ct);
         cooldown.AbilityEntry.ShouldBe(TrainingBolt.Entry);
-        cooldown.CooldownMs.ShouldBe((uint)TrainingBolt.Cooldown);
+        cooldown.CooldownMs.ShouldBe((uint)(cooldownMs ?? TrainingBolt.Cooldown));
 
         return hit.Health;
     }

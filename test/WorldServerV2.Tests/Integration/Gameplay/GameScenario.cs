@@ -40,7 +40,7 @@ internal sealed class GameScenario : IAsyncDisposable
     public ScenarioAbilities Abilities => _abilities ?? throw new InvalidOperationException("Call LoginAsync before casting.");
     public ScenarioMovement Movement => _movement ?? throw new InvalidOperationException("Call LoginAsync before moving.");
 
-    private GameScenario()
+    private GameScenario(GameDataStore data)
     {
         Client = new ScenarioClient(_client, _codec);
         _host = new HostBuilder().ConfigureServices(services =>
@@ -50,7 +50,7 @@ internal sealed class GameScenario : IAsyncDisposable
             services.AddSingleton<AccountMgr.AccountMgrClient>(account);
             services.AddSingleton<ICharacterService>(account);
             services.AddSingleton(new RealmInfo { RealmId = 1, Name = "TestRealm" });
-            services.AddSingleton<IGameDataStore>(ScenarioWorld.CreateData());
+            services.AddSingleton<IGameDataStore>(data);
             services.AddSingleton<IWorldServerMetrics, WorldServerMetrics>();
             services.AddSingleton<IPacketSerializerContext, GameServerContext>();
             services.AddGameSessions();
@@ -68,9 +68,9 @@ internal sealed class GameScenario : IAsyncDisposable
         }).Build();
     }
 
-    public static async Task<GameScenario> CreateAsync(CancellationToken ct)
+    public static async Task<GameScenario> CreateAsync(CancellationToken ct, GameDataStore? data = null)
     {
-        var scenario = new GameScenario();
+        var scenario = new GameScenario(data ?? ScenarioWorld.CreateData());
         try
         {
             await scenario._host.StartAsync(ct);
