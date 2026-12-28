@@ -17,6 +17,10 @@ internal sealed class ScenarioClient(GameClientSimulator client, IPacketSerializ
         codec.Deserialize<CooldownTimerResponse>(
             await ExpectAsync(Opcodes.F_SET_ABILITY_TIMER, ct, allowCombatUpdates: true));
 
+    public async Task<StationaryObjectStateResponse> WaitForObjectStateAsync(CancellationToken ct) =>
+        codec.Deserialize<StationaryObjectStateResponse>(
+            await ExpectAsync(Opcodes.F_OBJECT_STATE, ct, allowCombatUpdates: true));
+
     public async Task<VisibleCreature> WaitForCreatureAsync(CancellationToken ct)
     {
         var create = await ExpectAsync(Opcodes.F_CREATE_MONSTER, ct);
