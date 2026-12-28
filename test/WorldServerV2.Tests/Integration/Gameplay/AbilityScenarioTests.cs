@@ -11,11 +11,11 @@ public sealed class AbilityScenarioTests
     private const byte Sequence = 7;
 
     private static async Task<(WorldEntry Entry, ushort Target, uint Health, AbilitySnapshot Before)>
-        StartBoltAsync(GameScenario scenario, CancellationToken ct, int distance = 600)
+        StartBoltAsync(GameScenario scenario, CancellationToken ct, int distance = 600, uint? maxHealth = null)
     {
         var entry = await scenario.LoginAsync(ct);
         var player = entry.Player.Position;
-        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - distance }, ct);
+        var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - distance }, ct, maxHealth);
         var client = scenario.Client;
         var enemy = await client.WaitForCreatureAsync(ct);
         (await scenario.Targets.SelectEnemyAsync(enemy, ct)).TargetOid.ShouldBe(oid);
@@ -72,6 +72,11 @@ public sealed class AbilityScenarioTests
         var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct);
         var remaining = await ExpectBoltDamageAsync(scenario.Client, entry.Identity.Oid, oid, hp, ct);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
+        await CheckBoltCostAsync(scenario, before, ct);
+    }
+
+    private static async Task CheckBoltCostAsync(GameScenario scenario, AbilitySnapshot before, CancellationToken ct)
+    {
         var after = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
         after.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
         after.Casting.ShouldBeFalse();
@@ -98,21 +103,55 @@ public sealed class AbilityScenarioTests
         player.AttackTargetOid.ShouldBe(oid);
     }
 
+    [Theory]
+    [InlineData(1u)]   // Overkill
+    [InlineData(100u)] // Exact lethal damage
+    public async Task Cast_LethalBoltInMeleeReachAnnouncesDeathOnceWithoutFollowUpSwing(uint maxHealth)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct);
+        var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct, distance: 60, maxHealth: maxHealth);
+        hp.ShouldBe(maxHealth);
+        (await ExpectBoltDamageAsync(scenario.Client, entry.Identity.Oid, oid, hp, ct)).ShouldBe(0u);
+        // Ability damage marks the target dirty for the region's end-of-tick broadcast.
+        var corpse = await scenario.Client.WaitForObjectStateAsync(ct);
+        corpse.Oid.ShouldBe(oid);
+        corpse.PctHealth.ShouldBe((byte)0);
+        await CheckBoltCostAsync(scenario, before, ct);
+
+        var player = await scenario.World.ReadPlayerAsync(ct);
+        player.IsAttacking.ShouldBeFalse();
+        player.AttackTargetOid.ShouldBeNull();
+        player.TargetOid.ShouldBe(oid);
+        player.VisibleOids.ShouldContain(oid);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(0u);
+
+        // Keep the corpse in reach. A duplicate death or even a defended swing fails the pong exchange.
+        await scenario.World.WaitPastMeleeIntervalAsync(ct);
+        await scenario.Client.PingAsync(ct, allowCombatUpdates: true);
+    }
+
     private static async Task<uint> ExpectBoltDamageAsync(ScenarioClient client, ushort caster, ushort oid,
         uint hp, CancellationToken ct)
     {
+        const uint damage = 100;
         CheckCast(await client.ExpectAsync<UseAbilityResponse>(Opcodes.F_USE_ABILITY, ct), caster, oid, 2);
+        if (hp <= damage)
+        {
+            var death = await client.ExpectAsync<ObjectDeathResponse>(Opcodes.F_OBJECT_DEATH, ct);
+            death.ObjectId.ShouldBe(oid);
+        }
 
         var effect = await client.ExpectAsync<CastPlayerEffectResponse>(Opcodes.F_CAST_PLAYER_EFFECT, ct);
         effect.AbilityId.ShouldBe(TrainingBolt.Entry);
         effect.CasterId.ShouldBe(caster);
         effect.TargetId.ShouldBe(oid);
         effect.Event.ShouldBe(CombatEvent.Hit);
-        effect.DamageAmount.ShouldBe(-100);
+        effect.DamageAmount.ShouldBe(-(int)damage);
         var hit = await client.ExpectAsync<HitPlayerResponse>(Opcodes.F_HIT_PLAYER, ct);
         hit.CasterOid.ShouldBe(caster);
         hit.TargetOid.ShouldBe(oid);
-        hit.Health.ShouldBe(hp - 100);
+        hit.Health.ShouldBe(hp - Math.Min(hp, damage));
         hit.PctHealth.ShouldBe((byte)(100 * hit.Health / hp));
         var cooldown = await client.WaitForCooldownAsync(ct);
         cooldown.AbilityEntry.ShouldBe(TrainingBolt.Entry);

@@ -12,7 +12,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
 | `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, target switching during combat, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
-| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, AP and cooldowns, and the transition from ability damage to melee against the same enemy. |
+| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, AP and cooldowns, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -368,6 +368,20 @@ use those values so the bolt packet cannot include later melee damage.
 `CombatHealthPacketTests` applies a second hit before dispatch to verify
 this independently of random rolls at the 65,535 and 65,536 HP boundary.
 
+`Cast_LethalBoltInMeleeReachAnnouncesDeathOnceWithoutFollowUpSwing` uses
+the same 60-unit distance with a temporary dummy at 1 HP (overkill) or
+100 HP (exact lethal damage). After `F_USE_ABILITY` completion the peer
+expects one `F_OBJECT_DEATH` for that dummy, then `F_CAST_PLAYER_EFFECT`
+for the full 100 damage, `F_HIT_PLAYER` at zero HP and zero percent, and
+the cooldown timer. The cast costs 15 AP in both cases. The region's
+end-of-tick `F_OBJECT_STATE` must also report zero percent for that OID.
+
+The region still shows the selected corpse in view with no active attack
+or attack target. The peer waits past a full melee interval and sends a
+ping. A second death or any swing before the pong fails the exchange.
+This checks V2 server behavior with a simulated peer; the original client's
+handling of lethal casts remains unverified.
+
 Before any selection, `CombatService` silently ignores the request. A ping
 and region read bound that check. Clearing a selection sets OID zero and
 reaches region validation (`InvalidTarget`). A visible enemy 2,400 units
@@ -458,9 +472,10 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify lethal ability damage in melee reach.** Give the dummy less HP
-   than Training Bolt deals. Check death ordering, zero HP, cooldown and
-   attack termination. Verify no follow-up swing targets the corpse.
+3. **Verify ability cooldown enforcement.** Cast Training Bolt at a surviving
+   enemy outside melee reach. Retry after the global cooldown expires while
+   the ability cooldown is still active. Check the rejection reason and
+   verify that AP and target HP remain unchanged.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
