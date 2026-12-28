@@ -12,7 +12,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
 | `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, target switching during combat, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
-| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, AP costs, cooldown rejection, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
+| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, AP costs, cooldown rejection and expiry, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -368,6 +368,19 @@ for unexpected packets such as another damage effect or cooldown timer.
 This verifies server-side rejection. Whether the original client sends
 requests during cooldown remains unverified.
 
+`Cast_AfterCooldownExpiryChargesAndDamagesAgainWithNewDeadline` uses
+`GameScenario.CreateAsync(ct, CreateData(boltCooldownMs: 2000))` to shorten
+the cooldown for this host only. The region must report an active ability
+cooldown after the first hit. The test then waits up to five seconds for
+both cooldowns to clear before casting again with a new sequence number
+against the same selected dummy.
+
+Each cast consumes 15 AP and deals 100 damage. The dummy starts at 1,000 HP
+so the peer can check 90% and 80% in both `F_HIT_PLAYER` and `F_OBJECT_STATE`.
+Region reads confirm 900 and 800 HP, and the second cooldown must be active
+with a later expiry tick. The test uses the production region clock and
+does not reset timers or sleep. It verifies V2 behavior with a simulated peer.
+
 `Cast_InMeleeReachStartsAutoAttackAndReportsEachHitInOrder` places the dummy
 60 units away. The peer checks that attacking is off after selection and
 casts Training Bolt without sending `F_SWITCH_ATTACK_MODE`. After the bolt's
@@ -487,10 +500,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify recasting after cooldown expiry.** Use a short fixture cooldown
-   and wait for the region to report that both cooldowns have expired.
-   Cast again against the same enemy. Check a second AP charge, the next
-   HP change and a fresh cooldown deadline.
+3. **Verify insufficient action points.** Use a fixture ability whose AP cost
+   exceeds the player's available AP. Check `NotEnoughAp`, unchanged player
+   and target resources, and the absence of a new cast or cooldown.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).
