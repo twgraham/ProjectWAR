@@ -123,7 +123,8 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
                 ?? throw new InvalidOperationException($"No player at OID {playerOid}.");
             var abilities = player.Abilities;
             return new AbilitySnapshot(player.ActionPoints, abilities.HasActiveCast,
-                abilities.IsOnCooldown(entry, tick), abilities.IsOnGlobalCooldown(tick));
+                abilities.IsOnCooldown(entry, tick), abilities.IsOnGlobalCooldown(tick),
+                abilities.GetCooldownExpiry(entry));
         }, ct);
 
     private Task<T> ReadAsync<T>(Func<IRegionActionContext, long, T> snapshot, CancellationToken ct)
@@ -146,7 +147,8 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
     }
 }
 
-internal sealed record AbilitySnapshot(int ActionPoints, bool Casting, bool OnCooldown, bool OnGlobalCooldown);
+internal sealed record AbilitySnapshot(int ActionPoints, bool Casting, bool OnCooldown, bool OnGlobalCooldown,
+    long CooldownExpiry);
 
 internal sealed record PlayerSnapshot(uint CharacterId, WorldPosition Position, bool IsActive,
     ushort? TargetOid, bool IsAttacking, ushort? AttackTargetOid, IReadOnlyList<ushort> VisibleOids);
