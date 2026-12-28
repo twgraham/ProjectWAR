@@ -17,14 +17,14 @@ namespace WorldServerV2.Tests.Integration.Gameplay;
 internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushort playerOid)
 {
     private const uint DummyEntry = 1;
-    internal static readonly AbilityDefinition TrainingBolt = CreateTrainingBolt(30_000);
+    internal static readonly AbilityDefinition TrainingBolt = CreateTrainingBolt(30_000, 15);
 
-    private static AbilityDefinition CreateTrainingBolt(ushort cooldownMs) => new()
+    private static AbilityDefinition CreateTrainingBolt(ushort cooldownMs, byte apCost) => new()
     {
         Entry = 9900, Name = "Training Bolt", CareerLine = 1, MasteryTree = 0, MinimumRank = 1,
         AbilityType = AbilityType.Verbal, Origin = AbilityOrigin.Standard, EffectId = 123,
         // Leave time for the peer to turn and move after observing the cast-start packet.
-        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 1500, ApCost = 15, Cooldown = cooldownMs,
+        TargetType = CommandTargetType.Enemy, Range = 100, CastTime = 1500, ApCost = apCost, Cooldown = cooldownMs,
         Commands =
         [
             new AbilityCommandDefinition
@@ -39,7 +39,7 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
         ]
     };
 
-    internal static GameDataStore CreateData(ushort? boltCooldownMs = null)
+    internal static GameDataStore CreateData(ushort? boltCooldownMs = null, byte? boltApCost = null)
     {
         var stats = new Dictionary<(byte, byte), CareerStatEntry[]>
         {
@@ -53,7 +53,7 @@ internal sealed class ScenarioWorld(Region region, IEntityFactory factory, ushor
             WoundsModifier = 100, // Keep post-hit HP above the 16-bit boundary.
             Faction = (byte)CreatureFlags.RealmDestruction, States = [25], FigLeafData = [1, 10]
         };
-        var bolt = boltCooldownMs is { } ms ? CreateTrainingBolt(ms) : TrainingBolt;
+        var bolt = CreateTrainingBolt(boltCooldownMs ?? TrainingBolt.Cooldown, boltApCost ?? TrainingBolt.ApCost);
         var abilities = new AbilityData(
             new[] { bolt }.ToFrozenDictionary(a => a.Entry),
             new Dictionary<byte, AbilityDefinition[]> { [1] = [bolt] }.ToFrozenDictionary(),

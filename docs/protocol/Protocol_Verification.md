@@ -12,7 +12,7 @@ client, and evidence linking a particular packet to a particular state change.
 | `GameScenario` | Tested offline | A simulated client logs in through production RPC handlers and enters a ticking region. The test compares initialization packets with a region-thread snapshot. |
 | `VisibilityAndTargetingTests` | Tested offline | Creature visibility at the range boundary, removal and reappearance during movement, plus target selection, switching and clearing over TCP. |
 | `AutoAttackScenarioTests` | Tested offline | Toggle behavior, melee range and facing, target switching during combat, 32-bit remaining HP, overkill, death notification and attack termination through the production combat path. |
-| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, AP costs, cooldown rejection and expiry, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
+| `AbilityScenarioTests` | Tested offline | Cast validation, movement interruption, exact and insufficient AP, cooldown rejection and expiry, automatic melee against a surviving enemy, and lethal casts without a follow-up swing. |
 | `WarTestProbe` | Version 0.2 tested under Wine | Stats, HP, AP and target events observed during play. Combat flag and morale pending. |
 | `probe.py` | Live and offline tests passed | Decode stats payloads and compare them with client log events. |
 | Development capture | Real loopback integration tested | Successful writes from one selected connection. No PostgreSQL diagnostics dependency. |
@@ -350,8 +350,20 @@ await scenario.Abilities.CastAsync(ScenarioWorld.TrainingBolt.Entry, 7, ct);
 as the cast sequence. The peer checks the 1,500 ms cast bar, `F_USE_ABILITY`
 start and completion, `F_CAST_PLAYER_EFFECT`, `F_HIT_PLAYER` and the 30 s
 cooldown timer. The fixture specifies 100 raw damage without defense or
-critical rolls. Region snapshots verify the HP change, 15 AP cost, cleared
+critical rolls. Region snapshots verify the HP change, default 15 AP cost, cleared
 active cast and ability cooldown.
+
+`Cast_DamagesSelectedEnemyAndConsumesApOnce` also checks the exact AP
+boundary. The fixture player starts with 250 AP. A 250 AP Training Bolt
+must finish, deal 100 damage, start its cooldown and leave zero AP.
+
+`Cast_OneApShortRejectsWithoutDamageCostOrCooldown` gives the isolated
+host a 251 AP bolt through `CreateData(boltApCost: 251)`. The same in-range
+selection must produce `F_USE_ABILITY` cancellation with `NotEnoughAp`,
+followed by `F_UPDATE_STATE/1B`. The region must retain the selection,
+target HP, player AP and cooldown deadlines, with no active cast or attack.
+A ping checks for unexpected follow-up packets. This verifies the server
+response to a simulated request; original-client AP checks remain unverified.
 
 `Cast_AbilityCooldownRejectsRecastWithoutCostDamageOrTimerReset` retries
 Training Bolt against the same surviving dummy, still outside melee reach.
@@ -500,9 +512,9 @@ is a diagnostic observation, never an automated live verdict.
    use a simulated TCP peer. The packet-only scenario uses `TestPacketDispatcher`.
    Use normal development login and the CLI above. Never identify a client by
    a matching value alone.
-3. **Verify insufficient action points.** Use a fixture ability whose AP cost
-   exceeds the player's available AP. Check `NotEnoughAp`, unchanged player
-   and target resources, and the absence of a new cast or cooldown.
+3. **Verify casting against a dead target.** Kill a temporary dummy with
+   melee, then cast Training Bolt against the selected corpse. Check
+   `TargetDead`, unchanged AP and cooldowns, and no additional death or damage.
 4. **Interaction API.** Keep protocol stimuli (`scenario.Player.SendStatsAsync`)
    separate from intended gameplay interactions (`scenario.Targets.SelectEnemyAsync`,
    `scenario.Abilities.CastAsync`) and observations (`scenario.Client.WaitForStatsAsync`).

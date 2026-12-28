@@ -13,6 +13,14 @@ public sealed class AbilityScenarioTests
     private static async Task<(WorldEntry Entry, ushort Target, uint Health, AbilitySnapshot Before)>
         StartBoltAsync(GameScenario scenario, CancellationToken ct, int distance = 600, uint? maxHealth = null)
     {
+        var setup = await PrepareBoltAsync(scenario, ct, distance, maxHealth);
+        await BeginBoltAsync(scenario, setup.Entry.Identity.Oid, setup.Target, Sequence, ct);
+        return setup;
+    }
+
+    private static async Task<(WorldEntry Entry, ushort Target, uint Health, AbilitySnapshot Before)>
+        PrepareBoltAsync(GameScenario scenario, CancellationToken ct, int distance, uint? maxHealth = null)
+    {
         var entry = await scenario.LoginAsync(ct);
         var player = entry.Player.Position;
         var oid = await scenario.World.SpawnTrainingDummyAsync(player with { Y = player.Y - distance }, ct, maxHealth);
@@ -22,7 +30,6 @@ public sealed class AbilityScenarioTests
         (await scenario.World.ReadPlayerAsync(ct)).IsAttacking.ShouldBeFalse();
         var hp = await scenario.World.ReadHealthAsync(oid, ct);
         var before = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
-        await BeginBoltAsync(scenario, entry.Identity.Oid, oid, Sequence, ct);
         return (entry, oid, hp, before);
     }
 
@@ -70,21 +77,47 @@ public sealed class AbilityScenarioTests
     }
 
     [Fact]
-    public async Task Cast_DamagesSelectedEnemyAndConsumesApOnce()
+    public async Task Cast_OneApShortRejectsWithoutDamageCostOrCooldown()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var scenario = await GameScenario.CreateAsync(ct);
+        const byte cost = 251;
+        await using var scenario = await GameScenario.CreateAsync(ct, CreateData(boltApCost: cost));
+        var (entry, oid, hp, before) = await PrepareBoltAsync(scenario, ct, distance: 600);
+        before.ActionPoints.ShouldBe(cost - 1);
+        before.Casting.ShouldBeFalse();
+        before.OnGlobalCooldown.ShouldBeFalse();
+        before.OnCooldown.ShouldBeFalse();
+
+        await scenario.Abilities.CastAsync(TrainingBolt.Entry, Sequence, ct);
+        await ExpectCancellationAsync(scenario.Client, entry.Identity.Oid, oid, AbilityFailure.NotEnoughAp, ct);
+        (await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct)).ShouldBe(before);
+        (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(hp);
+        var player = await scenario.World.ReadPlayerAsync(ct);
+        player.TargetOid.ShouldBe(oid);
+        player.IsAttacking.ShouldBeFalse();
+        player.AttackTargetOid.ShouldBeNull();
+        await scenario.Client.PingAsync(ct);
+    }
+
+    [Theory]
+    [InlineData(15)]
+    [InlineData(250)] // Exactly enough AP; the cast should leave zero.
+    public async Task Cast_DamagesSelectedEnemyAndConsumesApOnce(byte cost)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var scenario = await GameScenario.CreateAsync(ct, CreateData(boltApCost: cost));
         var (entry, oid, hp, before) = await StartBoltAsync(scenario, ct);
+        before.ActionPoints.ShouldBe(250);
         var remaining = await ExpectBoltDamageAsync(scenario.Client, entry.Identity.Oid, oid, hp, ct);
         (await scenario.World.ReadHealthAsync(oid, ct)).ShouldBe(remaining);
-        await CheckBoltCostAsync(scenario, before, ct);
+        await CheckBoltCostAsync(scenario, before, ct, cost);
     }
 
     private static async Task<AbilitySnapshot> CheckBoltCostAsync(GameScenario scenario, AbilitySnapshot before,
-        CancellationToken ct)
+        CancellationToken ct, byte? cost = null)
     {
         var after = await scenario.World.ReadAbilityAsync(TrainingBolt.Entry, ct);
-        after.ActionPoints.ShouldBe(before.ActionPoints - TrainingBolt.ApCost);
+        after.ActionPoints.ShouldBe(before.ActionPoints - (cost ?? TrainingBolt.ApCost));
         after.Casting.ShouldBeFalse();
         after.OnCooldown.ShouldBeTrue();
         return after;
